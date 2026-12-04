@@ -1,0 +1,20 @@
+import type { Db } from '../data/db';
+import { migration001 } from './migrations/001_init';
+
+/** Ordered list of migrations. Index + 1 === schema version stored in PRAGMA user_version. */
+export const MIGRATIONS: string[][] = [migration001];
+
+export const DB_NAME = 'farm360.db';
+
+/** Applies any pending migrations. Safe to call on every app start. */
+export async function migrate(db: Db): Promise<number> {
+  const row = await db.get<{ user_version: number }>('PRAGMA user_version');
+  let version = row?.user_version ?? 0;
+  for (; version < MIGRATIONS.length; version++) {
+    await db.tx(async () => {
+      for (const stmt of MIGRATIONS[version]) await db.run(stmt);
+    });
+    await db.run(`PRAGMA user_version = ${version + 1}`);
+  }
+  return version;
+}

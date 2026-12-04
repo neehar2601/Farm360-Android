@@ -1,0 +1,28 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "paths": {
+      "@data": [
+        "../data/index.ts"
+      ],
+      "@db": [
+        "../db/index.ts"
+      ],
+      "@/*": [
+        "./src/*"
+      ]
+    }
+  },
+  "include": [
+    "**/*.ts",
+    "**/*.tsx",
+    ".expo/types/**/*.ts",
+    "expo-env.d.ts",
+    "../data/*.ts",
+    "../db/**/*.ts"
+  ],
+  "exclude": [
+    "../data/tests"
+  ]
+}
