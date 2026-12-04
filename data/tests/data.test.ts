@@ -75,10 +75,10 @@ test('finance: farm-wide vs crop-tagged views', async () => {
   await r.crops.sell(crop.id, { quantity: 10, unitPrice: 250, saleDate: D });           // income 2500
 
   const all = await r.finance.summary(farm.id);
-  assert.deepEqual(all, { totalIncome: 2800, totalExpense: 1000, netProfit: 1800 });
+  assert.deepEqual(all, { totalIncome: 2800, totalExpense: 1000, laborExpense: 0, materialExpense: 1000, netProfit: 1800 });
 
   const cropView = await r.finance.summary(farm.id, {}, crop.id);
-  assert.deepEqual(cropView, { totalIncome: 2500, totalExpense: 400, netProfit: 2100 });
+  assert.deepEqual(cropView, { totalIncome: 2500, totalExpense: 400, laborExpense: 0, materialExpense: 400, netProfit: 2100 });
 
   const outRange = await r.finance.summary(farm.id, { from: '2026-12-01', to: '2026-12-31' });
   assert.equal(outRange.netProfit, 0);
@@ -89,7 +89,78 @@ test('finance: farm-wide vs crop-tagged views', async () => {
 
   const pnl = await r.finance.cropSummary(farm.id);
   assert.equal(pnl.length, 1);
-  assert.deepEqual([pnl[0].revenue, pnl[0].materialCost, pnl[0].netProfit, pnl[0].marginPct], [2500, 400, 2100, 84]);
+  assert.deepEqual([pnl[0].revenue, pnl[0].materialCost, pnl[0].laborCost, pnl[0].netProfit, pnl[0].marginPct], [2500, 400, 0, 2100, 84]);
+});
+
+test('workers: effective-dated wage history, attendance lock, settle-and-lock payout, carry-forward & finance integration', async () => {
+  const { r, farm } = await setup();
+  const crop = await r.crops.create(farm.id, { name: 'Coffee', plantingDate: '2026-01-01' });
+  const w = await r.workers.create(farm.id, { name: 'Ramesh', role: 'Plucker', contact: '9876543210', perDaySalary: 500 });
+
+  // Duplicate active phone on same farm is rejected
+  await rejects(r.workers.create(farm.id, { name: 'Other', contact: '9876543210', perDaySalary: 400 }), 'WORKER_DUPLICATE_ON_FARM');
+
+  // Mark attendance at initial ₹500 rate
+  await r.workers.markAttendance(farm.id, { workerId: w.id, date: '2026-11-01', status: 'P', activityType: 'PLUCKING', cropId: crop.id }); // 500
+  await r.workers.markAttendance(farm.id, { workerId: w.id, date: '2026-11-02', status: 'H', activityType: 'PLUCKING', cropId: crop.id }); // 250
+
+  // Raise wage to ₹600 effective 2026-11-05 (must NOT re-price Nov 1-2!)
+  await r.workers.update(w.id, { name: 'Ramesh', role: 'Plucker', contact: '9876543210', perDaySalary: 600, effectiveFrom: '2026-11-05' });
+  await r.workers.markAttendance(farm.id, { workerId: w.id, date: '2026-11-05', status: 'P', activityType: 'SPRAY', cropId: crop.id }); // 600
+
+  // Advance ₹400, Bonus ₹150
+  await r.workers.recordAdvance(farm.id, { workerId: w.id, amount: 400, paymentDate: '2026-11-03' });
+  await r.workers.recordBonus(farm.id, { workerId: w.id, amount: 150, paymentDate: '2026-11-04' });
+
+  // Overview before settlement: gross = 500 + 250 + 600 = 1350, bonus = 150, unpaid = 1500, loan = 400
+  let ov = (await r.workers.overview(farm.id))[0];
+  assert.equal(ov.unsettledGross, 1350);
+  assert.equal(ov.bonusSinceSettlement, 150);
+  assert.equal(ov.unpaidCarryforwardSalary, 1500);
+  assert.equal(ov.loanBalance, 400);
+
+  // Settle-and-lock payout on 2026-11-05: deduct ₹300 loan, pay ₹1000 cash -> ₹200 carry-forward
+  const payout = await r.workers.processPayout(farm.id, {
+    workerId: w.id, amount: 1000, loanDeducted: 300, paymentDate: '2026-11-05', paymentMode: 'CASH',
+  });
+  assert.equal(payout.periodGross, 1350);
+  assert.equal(payout.periodBonus, 150);
+  assert.equal(payout.totalOwed, 1500);
+  assert.equal(payout.advanceDeducted, 300);
+  assert.equal(payout.netPayable, 1200);
+  assert.equal(payout.cashPaid, 1000);
+  assert.equal(payout.carryForwardOut, 200);
+  assert.equal(payout.settledThrough, '2026-11-05');
+
+  // Attendance & wage change on or before 2026-11-05 are now locked!
+  await rejects(r.workers.markAttendance(farm.id, { workerId: w.id, date: '2026-11-05', status: 'A' }), 'PERIOD_SETTLED');
+  await rejects(r.workers.update(w.id, { name: 'Ramesh', perDaySalary: 700, effectiveFrom: '2026-11-05' }), 'RATE_DATE_SETTLED');
+  await rejects(r.workers.processPayout(farm.id, { workerId: w.id, amount: 100, paymentDate: '2026-11-05' }), 'PERIOD_SETTLED');
+
+  // Next cycle: mark 2026-11-06 P (₹600) + adjustment (-₹50) -> carryIn 200 + 600 - 50 = 750 owed
+  await r.workers.markAttendance(farm.id, { workerId: w.id, date: '2026-11-06', status: 'P', activityType: 'GENERAL' });
+  await r.workers.recordAdjustment(farm.id, { workerId: w.id, amount: -50, paymentDate: '2026-11-06', notes: 'Correction' });
+  ov = (await r.workers.overview(farm.id))[0];
+  assert.equal(ov.carryIn, 200);
+  assert.equal(ov.unsettledGross, 600);
+  assert.equal(ov.bonusSinceSettlement, -50);
+  assert.equal(ov.unpaidCarryforwardSalary, 750);
+  assert.equal(ov.loanBalance, 100);
+
+  // Finance & Crop P&L include labor wages (500 + 250 + 600 = 1350 on crop; +600 untagged = 1950 total)
+  const finAll = await r.finance.summary(farm.id);
+  assert.equal(finAll.laborExpense, 1950);
+  assert.equal(finAll.totalExpense, 1950);
+
+  const finCrop = await r.finance.summary(farm.id, {}, crop.id);
+  assert.equal(finCrop.laborExpense, 1350);
+
+  const pnl = await r.finance.cropSummary(farm.id);
+  assert.equal(pnl[0].laborCost, 1350);
+
+  const acts = await r.workers.activityBreakdown(farm.id);
+  assert.equal(acts.find((a) => a.activityType === 'PLUCKING')?.totalLaborCost, 750);
+  assert.equal(acts.find((a) => a.activityType === 'SPRAY')?.totalLaborCost, 600);
 });
 
 test('dashboard aggregates KPIs, trend and low stock', async () => {

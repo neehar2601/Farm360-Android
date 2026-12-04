@@ -6,15 +6,6 @@ export interface FutureModule {
 /** Demo-only modules: static sample data, clearly labelled, no database access. */
 export const FUTURE_MODULES: FutureModule[] = [
   {
-    slug: 'workers', icon: '👷', title: 'Workers & attendance', summary: 'Daily attendance, wages and payouts',
-    description: 'Track workers, mark daily attendance, accrue wages per day and settle payouts or advances.',
-    sample: [
-      { title: 'Ramesh K.', subtitle: 'Present 22/26 days · ₹500/day', value: '₹11,000' },
-      { title: 'Lakshmi B.', subtitle: 'Present 25/26 days · ₹450/day', value: '₹11,250' },
-      { title: 'Suresh M.', subtitle: 'Advance ₹2,000 pending', value: '₹8,500' },
-    ],
-  },
-  {
     slug: 'service-providers', icon: '🚜', title: 'Service providers', summary: 'Book tractors, sprayers and labour teams',
     description: 'Browse nearby service providers, hold a booking slot and confirm with the provider.',
     sample: [

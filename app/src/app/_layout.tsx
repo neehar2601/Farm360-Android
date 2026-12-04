@@ -27,6 +27,7 @@ export default function RootLayout() {
             <Stack.Screen name="profile" options={{ title: 'Farmer Profile' }} />
             <Stack.Screen name="security" options={{ title: 'App Lock' }} />
             <Stack.Screen name="crop/[id]" options={{ title: 'Crop' }} />
+            <Stack.Screen name="worker/[id]" options={{ title: 'Worker' }} />
             <Stack.Screen name="inventory/[id]" options={{ title: 'Inventory Item' }} />
             <Stack.Screen name="future/[slug]" options={{ title: 'Coming soon' }} />
           </Stack>

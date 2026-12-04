@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Switch, Text, View } from 'react-native';
+import { Platform, Switch, Text, View } from 'react-native';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { Button, Card, Field, H, Muted, Row, Screen } from '@/ui';
 import { useApp } from '@/state/AppContext';
@@ -13,6 +13,7 @@ export default function Security() {
   const [bioAvailable, setBioAvailable] = useState(false);
 
   useEffect(() => {
+    if (Platform.OS === 'web') return;
     (async () => setBioAvailable((await LocalAuthentication.hasHardwareAsync()) && (await LocalAuthentication.isEnrolledAsync())))();
   }, []);
 

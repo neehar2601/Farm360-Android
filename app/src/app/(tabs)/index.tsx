@@ -34,6 +34,15 @@ export default function Dashboard() {
         <Stat label={net >= 0 ? 'Net profit' : 'Net loss'} value={inr(net)} color={net >= 0 ? colors.income : colors.expense} />
         <Stat label="Stock value" value={inr(d.inventoryValue)} />
       </Row>
+      <Card onPress={() => router.push('/workers')}>
+        <Row>
+          <View>
+            <Text style={{ fontWeight: '700', color: colors.text }}>Workers today</Text>
+            <Muted>{d.workers.workingToday} working of {d.workers.totalActive} active · labor {inr(d.kpi.laborExpense)}</Muted>
+          </View>
+          <Text style={{ color: colors.primary, fontWeight: '700' }}>Open ›</Text>
+        </Row>
+      </Card>
 
       <Card>
         <H right={<Muted>🟩 income  🟥 expense</Muted>}>Last 6 months</H>

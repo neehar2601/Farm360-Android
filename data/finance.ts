@@ -1,11 +1,18 @@
 import type { Db, SqlParam } from './db';
 import { toRupees } from './util';
+import { DAY_WAGE_SQL, EFFECTIVE_RATE_SQL } from './workers';
 
 export type CropFilter = 'ALL' | 'UNTAGGED' | string;
 export interface DateRange { from?: string | null; to?: string | null }
 
-export interface FinanceSummary { totalIncome: number; totalExpense: number; netProfit: number }
-export type TxKind = 'CROP_SALE' | 'INVENTORY_SELL' | 'INVENTORY_BUY' | 'MATERIAL_USE';
+export interface FinanceSummary {
+  totalIncome: number;
+  totalExpense: number;
+  laborExpense: number;
+  materialExpense: number;
+  netProfit: number;
+}
+export type TxKind = 'CROP_SALE' | 'INVENTORY_SELL' | 'INVENTORY_BUY' | 'MATERIAL_USE' | 'LABOR_WORK';
 export interface FinanceTx {
   id: string; kind: TxKind; category: 'income' | 'expense'; title: string; amount: number; date: string;
   notes: string | null; cropId: string | null; cropName: string | null; grade: string | null;
@@ -13,19 +20,18 @@ export interface FinanceTx {
 }
 export interface CropPnL {
   cropId: string; cropName: string; variety: string | null; isArchived: boolean;
-  revenue: number; materialCost: number; netProfit: number; marginPct: number | null; saleCount: number;
+  revenue: number; materialCost: number; laborCost: number; totalExpense: number;
+  netProfit: number; marginPct: number | null; saleCount: number;
   grades: { grade: string; quantity: number; unit: string; revenue: number }[];
 }
 
 const specificCrop = (c?: CropFilter) => !!c && c !== 'ALL' && c !== 'UNTAGGED' && c !== 'none';
 
 /**
- * Builds a UNION ALL ledger query for a date range + crop filter.
- * Semantics (mirrors farm-service finance.controller):
- *  - ALL: crop sales + inventory sales (income); inventory purchases (expense).
+ * Builds a UNION ALL ledger query for a date range + crop filter, including worker labor wages.
+ *  - ALL: crop sales + inventory sales (income); inventory purchases + worker labor (expense).
  *  - UNTAGGED: same, restricted to rows with crop_id IS NULL.
- *  - <cropId>: income tagged to the crop; expense = material *usage* at avg cost
- *    (purchases are stock acquisition, so they are not double counted).
+ *  - <cropId>: income tagged to the crop; expense = material usage (at avg cost) + worker labor tagged to the crop.
  */
 function unionSql(farmId: string, range: DateRange, crop?: CropFilter) {
   const params: SqlParam[] = [];
@@ -75,6 +81,18 @@ function unionSql(farmId: string, range: DateRange, crop?: CropFilter) {
       "WHERE t.farm_id = ? AND t.type = 'use'", 't.transaction_date', 't.crop_id',
     );
   }
+  push(
+    `SELECT wa.id, 'LABOR_WORK', 'expense', 'Labor Wage — ' || w.name,
+       ${DAY_WAGE_SQL}, wa.date,
+       CASE WHEN wa.status = 'P' THEN '1.0 day · ' ELSE '0.5 day · ' END || COALESCE(wa.activity_type, 'GENERAL'),
+       wa.crop_id, c.name, NULL,
+       CASE WHEN wa.status = 'P' THEN 1.0 ELSE 0.5 END, 'days', ${EFFECTIVE_RATE_SQL}, NULL, wa.activity_type, wa.created_at
+     FROM worker_attendance wa
+     JOIN workers w ON w.id = wa.worker_id
+     LEFT JOIN crops c ON c.id = wa.crop_id`,
+    "WHERE wa.farm_id = ? AND wa.status IN ('P','H')", 'wa.date', 'wa.crop_id',
+  );
+
   const cols = 'id, kind, category, title, amount_paise, date, notes, crop_id, crop_name, grade, quantity, unit, unit_price_paise, buyer_name, activity_type, created_at';
   return {
     sql: `SELECT ${cols} FROM (${parts.map((p) => `SELECT * FROM (${p})`).join(' UNION ALL ')})`,
@@ -85,12 +103,25 @@ function unionSql(farmId: string, range: DateRange, crop?: CropFilter) {
 export const financeRepo = (db: Db) => ({
   async summary(farmId: string, range: DateRange = {}, crop?: CropFilter): Promise<FinanceSummary> {
     const { sql, params } = unionSql(farmId, range, crop);
-    const rows = await db.all<{ category: string; total: number }>(
-      `SELECT category, SUM(amount_paise) AS total FROM (${sql}) GROUP BY category`, params,
+    const rows = await db.all<{ category: string; kind: TxKind; total: number }>(
+      `SELECT category, kind, SUM(amount_paise) AS total FROM (${sql}) GROUP BY category, kind`, params,
     );
-    const inc = rows.find((r) => r.category === 'income')?.total ?? 0;
-    const exp = rows.find((r) => r.category === 'expense')?.total ?? 0;
-    return { totalIncome: toRupees(inc), totalExpense: toRupees(exp), netProfit: toRupees(inc - exp) };
+    let inc = 0, exp = 0, labor = 0, mat = 0;
+    for (const r of rows) {
+      if (r.category === 'income') inc += r.total;
+      else {
+        exp += r.total;
+        if (r.kind === 'LABOR_WORK') labor += r.total;
+        else mat += r.total;
+      }
+    }
+    return {
+      totalIncome: toRupees(inc),
+      totalExpense: toRupees(exp),
+      laborExpense: toRupees(labor),
+      materialExpense: toRupees(mat),
+      netProfit: toRupees(inc - exp),
+    };
   },
 
   async transactions(
@@ -110,7 +141,7 @@ export const financeRepo = (db: Db) => ({
     }));
   },
 
-  /** Per-crop P&L: revenue from crop sales, material cost from inventory usage at avg cost. */
+  /** Per-crop P&L: revenue from crop sales, material cost from inventory usage, labor cost from attendance wage history. */
   async cropSummary(farmId: string, range: DateRange = {}): Promise<CropPnL[]> {
     const dateSql = (col: string, p: SqlParam[]) => {
       let s = '';
@@ -130,19 +161,30 @@ export const financeRepo = (db: Db) => ({
          FROM inventory_transactions t JOIN inventory_items i ON i.id = t.item_id
         WHERE t.farm_id = ? AND t.type = 'use' AND t.crop_id IS NOT NULL${dateSql('t.transaction_date', up)} GROUP BY t.crop_id`, up,
     );
+    const lp: SqlParam[] = [farmId];
+    const labor = await db.all<any>(
+      `SELECT wa.crop_id, SUM(${DAY_WAGE_SQL}) AS cost
+         FROM worker_attendance wa
+         JOIN workers w ON w.id = wa.worker_id
+        WHERE wa.farm_id = ? AND wa.status IN ('P','H') AND wa.crop_id IS NOT NULL${dateSql('wa.date', lp)}
+        GROUP BY wa.crop_id`, lp,
+    );
     return crops
       .map((c): CropPnL => {
         const cs = sales.filter((s) => s.crop_id === c.id);
         const rev = cs.reduce((a, s) => a + s.rev, 0);
-        const cost = Math.round(uses.find((u) => u.crop_id === c.id)?.cost ?? 0);
+        const matCost = Math.round(uses.find((u) => u.crop_id === c.id)?.cost ?? 0);
+        const labCost = Math.round(labor.find((l) => l.crop_id === c.id)?.cost ?? 0);
+        const totExp = matCost + labCost;
         return {
           cropId: c.id, cropName: c.name, variety: c.variety, isArchived: !!c.is_archived,
-          revenue: toRupees(rev), materialCost: toRupees(cost), netProfit: toRupees(rev - cost),
-          marginPct: rev > 0 ? Math.round(((rev - cost) / rev) * 1000) / 10 : null,
+          revenue: toRupees(rev), materialCost: toRupees(matCost), laborCost: toRupees(labCost),
+          totalExpense: toRupees(totExp), netProfit: toRupees(rev - totExp),
+          marginPct: rev > 0 ? Math.round(((rev - totExp) / rev) * 1000) / 10 : null,
           saleCount: cs.reduce((a, s) => a + s.n, 0),
           grades: cs.map((s) => ({ grade: s.grade, quantity: s.qty, unit: s.unit, revenue: toRupees(s.rev) })),
         };
       })
-      .filter((c) => c.revenue > 0 || c.materialCost > 0);
+      .filter((c) => c.revenue > 0 || c.totalExpense > 0);
   },
 });

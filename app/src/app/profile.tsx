@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
-import { Alert } from 'react-native';
 import { router } from 'expo-router';
 import { Button, Card, Field, Muted, Screen } from '@/ui';
 import { useApp } from '@/state/AppContext';
-import { fail } from '@/lib/ui-helpers';
+import { fail, notify } from '@/lib/ui-helpers';
 
 export default function Profile() {
   const { repos, profile, refresh } = useApp();
@@ -20,7 +19,7 @@ export default function Profile() {
     try {
       await repos.profile.update({ name, phone: phone.trim() || null, email: email.trim() || null, village: village.trim() || null });
       await refresh();
-      Alert.alert('Saved', 'Profile updated.', [{ text: 'OK', onPress: () => router.back() }]);
+      notify('Saved', 'Profile updated.', () => router.back());
     } catch (e) { fail(e); } finally { setBusy(false); }
   };
 

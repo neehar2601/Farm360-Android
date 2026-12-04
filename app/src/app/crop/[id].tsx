@@ -6,7 +6,7 @@ import { Badge, Button, Card, Chips, Field, H, Muted, Row, Screen, Sheet, Stat, 
 import { useApp } from '@/state/AppContext';
 import { CropForm } from '@/components/CropForm';
 import { confirm, fail } from '@/lib/ui-helpers';
-import { fmtDate, inr, num, qty, today } from '@/lib/format';
+import { dmyToIso, fmtDate, inr, num, qty, todayDMY } from '@/lib/format';
 import { colors } from '@/lib/theme';
 
 type Mode = null | 'harvest' | 'segregate' | 'sell' | 'edit';
@@ -132,12 +132,12 @@ function useSubmit(fn: () => Promise<void>) {
 }
 
 function HarvestForm({ unit, onSubmit }: { unit: string; onSubmit: (v: { quantity: number; harvestDate: string; notes: string }) => Promise<void> }) {
-  const [q, setQ] = useState(''); const [date, setDate] = useState(today()); const [notes, setNotes] = useState('');
-  const { busy, go } = useSubmit(() => onSubmit({ quantity: num(q), harvestDate: date, notes }));
+  const [q, setQ] = useState(''); const [date, setDate] = useState(todayDMY()); const [notes, setNotes] = useState('');
+  const { busy, go } = useSubmit(() => onSubmit({ quantity: num(q), harvestDate: dmyToIso(date, 'Harvest date'), notes }));
   return (
     <>
       <Field label={`Quantity (${unit}) *`} value={q} onChangeText={setQ} keyboardType="decimal-pad" />
-      <Field label="Harvest date *" value={date} onChangeText={setDate} placeholder="YYYY-MM-DD" />
+      <Field label="Harvest date (DD-MM-YYYY) *" value={date} onChangeText={setDate} placeholder="DD-MM-YYYY" />
       <Field label="Notes" value={notes} onChangeText={setNotes} multiline />
       <Button title="Save harvest" loading={busy} onPress={go} />
     </>
@@ -146,15 +146,15 @@ function HarvestForm({ unit, onSubmit }: { unit: string; onSubmit: (v: { quantit
 
 function SegregateForm({ grades, unit, onSubmit }: { grades: { grade: string; quantity: number }[]; unit: string; onSubmit: (v: { sourceGrade: string; targetGrade: string; quantity: number; date: string }) => Promise<void> }) {
   const [source, setSource] = useState(grades[0]?.grade ?? UNSEGREGATED);
-  const [target, setTarget] = useState(''); const [q, setQ] = useState(''); const [date, setDate] = useState(today());
-  const { busy, go } = useSubmit(() => onSubmit({ sourceGrade: source, targetGrade: target, quantity: num(q), date }));
+  const [target, setTarget] = useState(''); const [q, setQ] = useState(''); const [date, setDate] = useState(todayDMY());
+  const { busy, go } = useSubmit(() => onSubmit({ sourceGrade: source, targetGrade: target, quantity: num(q), date: dmyToIso(date, 'Date') }));
   const avail = grades.find((g) => g.grade === source)?.quantity ?? 0;
   return (
     <>
       <Chips label="Move from grade" value={source} onChange={setSource} options={grades.map((g) => ({ value: g.grade, label: `${g.grade} (${qty(g.quantity)})` }))} />
       <Field label="To grade *" value={target} onChangeText={setTarget} placeholder="e.g. A, B, Grade 1" />
       <Field label={`Quantity (${unit}) — max ${qty(avail)}`} value={q} onChangeText={setQ} keyboardType="decimal-pad" />
-      <Field label="Date *" value={date} onChangeText={setDate} placeholder="YYYY-MM-DD" />
+      <Field label="Date (DD-MM-YYYY) *" value={date} onChangeText={setDate} placeholder="DD-MM-YYYY" />
       <Button title="Save segregation" loading={busy} onPress={go} />
     </>
   );
@@ -163,8 +163,8 @@ function SegregateForm({ grades, unit, onSubmit }: { grades: { grade: string; qu
 function SellForm({ grades, unit, onSubmit }: { grades: { grade: string; quantity: number }[]; unit: string; onSubmit: (v: { grade: string; quantity: number; unitPrice: number; buyerName: string; saleDate: string; notes: string }) => Promise<void> }) {
   const [grade, setGrade] = useState(grades[0]?.grade ?? UNSEGREGATED);
   const [q, setQ] = useState(''); const [price, setPrice] = useState(''); const [buyer, setBuyer] = useState('');
-  const [date, setDate] = useState(today()); const [notes, setNotes] = useState('');
-  const { busy, go } = useSubmit(() => onSubmit({ grade, quantity: num(q), unitPrice: num(price), buyerName: buyer, saleDate: date, notes }));
+  const [date, setDate] = useState(todayDMY()); const [notes, setNotes] = useState('');
+  const { busy, go } = useSubmit(() => onSubmit({ grade, quantity: num(q), unitPrice: num(price), buyerName: buyer, saleDate: dmyToIso(date, 'Sale date'), notes }));
   const avail = grades.find((g) => g.grade === grade)?.quantity ?? 0;
   const total = num(q) * num(price);
   return (
@@ -174,7 +174,7 @@ function SellForm({ grades, unit, onSubmit }: { grades: { grade: string; quantit
       <Field label={`Price per ${unit} (₹) *`} value={price} onChangeText={setPrice} keyboardType="decimal-pad" />
       {Number.isFinite(total) && total > 0 ? <Text style={{ marginBottom: 12, fontWeight: '700', color: colors.income }}>Total: {inr(total)}</Text> : null}
       <Field label="Buyer" value={buyer} onChangeText={setBuyer} />
-      <Field label="Sale date *" value={date} onChangeText={setDate} placeholder="YYYY-MM-DD" />
+      <Field label="Sale date (DD-MM-YYYY) *" value={date} onChangeText={setDate} placeholder="DD-MM-YYYY" />
       <Field label="Notes" value={notes} onChangeText={setNotes} multiline />
       <Button title="Record sale" loading={busy} onPress={go} />
     </>

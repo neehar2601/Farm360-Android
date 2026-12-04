@@ -1,56 +1,53 @@
-# Farm360 Android (standalone)
+# Farm360 Android & Web (standalone)
 
-An Android app built with React Native (Expo, TypeScript). All data is stored in an on-device SQLite database, so it needs no server, login, or internet connection.
+A standalone Farm360 app built with React Native (Expo, TypeScript). All data is stored locally in an on-device **SQLite** database (`expo-sqlite` on Android, `sql.js` + IndexedDB in the browser), so it needs no server, login, or internet connection.
 
 ```
 farm360_android/
-├── app/    React Native (Expo Router) frontend: screens, UI kit, lock screen
-├── data/   "Backend": local repositories (business rules) + automated tests
-├── db/     SQLite schema + versioned migrations
-└── docs/   Design notes, scope, sync roadmap
+├── app/    React Native (Expo Router) frontend: Android + desktop browser
+├── data/   Local business-logic repositories + automated SQLite tests
+├── db/     SQLite schema + versioned migrations (001 core, 002 workers)
+└── docs/   Design notes and cloud-sync roadmap
 ```
 
-`data/` and `db/` have no React or Expo dependencies. The app, and the Node tests, plug in different SQLite drivers behind the small `Db` interface in `data/db.ts`.
+`data/` and `db/` have no React or Expo dependencies. Android (`openDb.native.ts`), Browser (`openDb.web.ts`), and Node tests (`nodeDb.ts`) all plug into the same `Db` interface in `data/db.ts`.
 
-## Scope of this version
+## Scope
 
 | Module | Status |
 | --- | --- |
-| Dashboard (KPIs, 6-month trend, harvest trend, active crops, out-of-stock, recent activity) | **Real** |
+| Dashboard (KPIs, labor + material expenses, 6-month trend, harvest trend, active crops, workers today, out-of-stock, recent activity) | **Real** |
 | Farmer profile, farms (add / edit / archive / restore / switch), crops, harvests, grade segregation, crop sales | **Real** |
-| Inventory (categories, items, buy / sell / use, weighted-average cost, crop and activity tagging) | **Real** |
-| Finance (income vs expense, date and crop filters, ledger, per-crop profit and loss) | **Real** |
+| Workers & Attendance (per-farm workers, daily P/H/A + monthly grid, effective-dated wage history, Settle-and-Lock + carry-forward payout, advances, bonuses, adjustments, loan repayments, salary accrual) | **Real** |
+| Inventory (categories, items, buy / sell / use, weighted-average cost, crop & activity tagging) | **Real** |
+| Finance (income vs expense including worker wages, date & crop filters, full ledger, per-crop P&L, labor activity breakdown) | **Real** |
+| Dates: displayed and entered in `DD-MM-YYYY` (stored as ISO `YYYY-MM-DD` in SQLite) | **Real** |
 | Optional PIN and fingerprint lock | **Real** |
-| Workers and attendance, service providers, bills and payments, nursery marketplace, cloud sync | **Demo**: static sample screens, clearly labelled |
+| Service providers, bills & payments, nursery marketplace, cloud sync | **Demo** (static sample screens) |
 
-## Run it
+## Run it locally
 
+### Desktop Browser (fastest way to test)
 ```bash
 cd farm360_android/app
 npm install
-npx expo run:android       # needs Android Studio / SDK and an emulator or USB-debugging device
-# or: npx expo start       # then open a development build on the device
+npm run web
 ```
+Data persists in the browser's IndexedDB via SQLite WASM (`sql.js`).
 
-`expo-sqlite`, `expo-local-authentication` and `expo-crypto` include native code. Expo Go may work for a quick look, but use a development build (`npx expo run:android`) for the full app.
-
+### Android (Emulator or USB device)
+```bash
+cd farm360_android/app
+npm install
+npx expo run:android
+```
 Build an installable APK in the cloud: `npx eas-cli@latest build -p android --profile preview`.
 
 ## Test
 
 ```bash
-cd farm360_android/data && npm install && npm test        # business rules against real SQLite (node:sqlite)
+cd farm360_android/data && npm install && npm test        # 7 integration tests against real SQLite (node:sqlite)
 cd farm360_android/app  && npm run typecheck
 ```
 
-## How it differs from the server version
-
-| Server (PostgreSQL, 4 services) | Standalone (SQLite) |
-| --- | --- |
-| `user_id` / ownership columns, JWT, bcrypt | Single local profile, optional PIN |
-| UUID `gen_random_uuid()` | UUIDs generated in the app, stored as `TEXT` |
-| `NUMERIC(12,2)` money | `INTEGER` paise (₹1 = 100 paise); converted at the repository edge |
-| Cache tables and triggers (`farm_dashboard_cache`, `avg_unit_cost` trigger) | Indexed aggregate queries; avg cost recomputed in the repository |
-| Cross-service HTTP calls | Plain SQL in one database |
-
-See `docs/DESIGN.md` for finance semantics and `docs/CLOUD_SYNC_ROADMAP.md` for the sync plan.
+See `docs/DESIGN.md` for schema/finance/payroll rules and `docs/CLOUD_SYNC_ROADMAP.md` for future cloud sync.

@@ -1,6 +1,7 @@
 import type { Db } from './db';
 import { financeRepo, type DateRange, type FinanceSummary, type FinanceTx } from './finance';
-import { toRupees } from './util';
+import { DAY_WAGE_SQL } from './workers';
+import { toRupees, todayStr } from './util';
 
 export interface TrendPoint { monthKey: string; label: string; income: number; expense: number }
 export interface HarvestPoint { monthKey: string; label: string; quantity: number }
@@ -10,6 +11,7 @@ export interface ActiveCropRow {
 }
 export interface DashboardData {
   kpi: FinanceSummary;
+  workers: { totalActive: number; workingToday: number };
   monthlyTrend: TrendPoint[];
   harvestTrend: HarvestPoint[];
   activeCrops: ActiveCropRow[];
@@ -37,7 +39,16 @@ export function lastMonths(n: number, today = new Date()) {
 export const dashboardRepo = (db: Db) => ({
   async load(farmId: string, range: DateRange = {}, months = 6): Promise<DashboardData> {
     const fin = financeRepo(db);
-    const [kpi, recent] = await Promise.all([fin.summary(farmId, range), fin.transactions(farmId, range, 'ALL', { limit: 8 })]);
+    const today = todayStr();
+    const [kpi, recent, workerCount, workingToday] = await Promise.all([
+      fin.summary(farmId, range),
+      fin.transactions(farmId, range, 'ALL', { limit: 8 }),
+      db.get<{ n: number }>('SELECT COUNT(*) AS n FROM workers WHERE farm_id = ? AND is_active = 1', [farmId]),
+      db.get<{ n: number }>(
+        `SELECT COUNT(DISTINCT worker_id) AS n FROM worker_attendance WHERE farm_id = ? AND date = ? AND status IN ('P','H')`,
+        [farmId, today],
+      ),
+    ]);
 
     const buckets = lastMonths(months);
     const firstDay = `${buckets[0].key}-01`;
@@ -46,6 +57,9 @@ export const dashboardRepo = (db: Db) => ({
          SELECT sale_date AS date, 'income' AS category, total_amount_paise AS amount_paise FROM crop_sales WHERE farm_id = ?1
          UNION ALL SELECT transaction_date, 'income', total_amount_paise FROM inventory_transactions WHERE farm_id = ?1 AND type='sell'
          UNION ALL SELECT transaction_date, 'expense', total_amount_paise FROM inventory_transactions WHERE farm_id = ?1 AND type='buy'
+         UNION ALL SELECT wa.date, 'expense', ${DAY_WAGE_SQL}
+           FROM worker_attendance wa JOIN workers w ON w.id = wa.worker_id
+          WHERE wa.farm_id = ?1 AND wa.status IN ('P','H')
        ) WHERE date >= ?2 GROUP BY m, category`,
       [farmId, firstDay],
     );
@@ -86,7 +100,9 @@ export const dashboardRepo = (db: Db) => ({
     const inventoryValue = toRupees(Math.round(stock.reduce((a, s) => a + s.qty * s.avg, 0)));
 
     return {
-      kpi, monthlyTrend, harvestTrend, activeCrops,
+      kpi,
+      workers: { totalActive: workerCount?.n ?? 0, workingToday: workingToday?.n ?? 0 },
+      monthlyTrend, harvestTrend, activeCrops,
       outOfStock: out.slice(0, 6).map((s) => ({ id: s.id, name: s.name, unit: s.unit, category: s.category ?? '', lastPurchased: s.last_purchased })),
       inventoryValue,
       counts: { activeCrops: activeCrops.length, inventoryItems: stock.length, outOfStock: out.length },

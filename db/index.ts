@@ -1,8 +1,9 @@
 import type { Db } from '../data/db';
 import { migration001 } from './migrations/001_init';
+import { migration002 } from './migrations/002_workers';
 
 /** Ordered list of migrations. Index + 1 === schema version stored in PRAGMA user_version. */
-export const MIGRATIONS: string[][] = [migration001];
+export const MIGRATIONS: string[][] = [migration001, migration002];
 
 export const DB_NAME = 'farm360.db';
 

@@ -27,9 +27,10 @@ export default function TabsLayout() {
         ),
       }}
     >
-      {tab('index', 'Dashboard', 'view-dashboard')}
+      {tab('index', 'Home', 'view-dashboard')}
       {tab('farm', 'Farm', 'sprout')}
-      {tab('inventory', 'Inventory', 'warehouse')}
+      {tab('workers', 'Workers', 'account-hard-hat')}
+      {tab('inventory', 'Stock', 'warehouse')}
       {tab('finance', 'Finance', 'cash-multiple')}
       {tab('more', 'More', 'dots-horizontal')}
     </Tabs>

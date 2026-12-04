@@ -1,29 +1,31 @@
 # Design notes
 
-## Data model (`db/migrations/001_init.ts`)
+## Data model (`db/migrations/`)
 
-`profile` (single row) · `farms` · `crops` · `crop_harvests` · `crop_segregations` · `crop_sales` · `inventory_categories` (13 seeded defaults + custom per farm) · `inventory_items` · `inventory_transactions`.
+- **001 (`001_init.ts`):** `profile` (single row), `farms`, `crops`, `crop_harvests`, `crop_segregations`, `crop_sales`, `inventory_categories` (13 seeded defaults + custom per farm), `inventory_items`, `inventory_transactions`.
+- **002 (`002_workers.ts`):** `workers` (per-farm ownership, matching server migration 009), `worker_wage_history`, `worker_attendance`, `worker_transactions`.
 
-The schema version lives in `PRAGMA user_version`. To change the schema, **append** a new `migrations/00N_*.ts` file and register it in `db/index.ts`. Never edit a released migration.
+The schema version lives in `PRAGMA user_version`. To change the schema, **append** a new `migrations/00N_*.ts` file and register it in `db/index.ts`.
+
+## Date format
+
+All dates are entered and displayed as **`DD-MM-YYYY`** in the UI and converted to ISO-8601 (`YYYY-MM-DD`) in SQLite for reliable range filtering, sorting, and future cloud-sync compatibility.
 
 ## Business rules (in `data/`)
 
-- **Crop stock per grade** = harvested + segregated-in − segregated-out − sold. It is computed, never stored, so deleting a sale returns stock automatically. Sales and segregations are rejected if the grade lacks stock. A harvest cannot be deleted if that would leave a grade negative.
-- **Inventory**: `buy` adds stock and recomputes the weighted-average cost; `sell` and `use` are rejected above the stock level; `use` has no cash effect. Items with transactions cannot be deleted.
-- **Archived farms** cannot be edited and accept no new crops or items.
+- **Crop stock per grade** = harvested + segregated-in − segregated-out − sold. Computed on read; sales and segregations reject insufficient stock.
+- **Inventory:** `buy` adds stock and recomputes weighted-average cost; `sell` and `use` reject quantities above stock; `use` has no cash effect.
+- **Workers & Payroll (exact replica of `worker-service`):**
+  - Initial wage rate is seeded in `worker_wage_history` at `1970-01-01`. Rate changes insert a new effective-dated row and never re-price past settled days (`RATE_DATE_SETTLED`).
+  - **Settle-and-Lock + Carry-Forward:** `processPayout` closes the cycle through `payment_date`, locks attendance `<= settled_through` (`PERIOD_SETTLED`), deducts loan up to `min(requested, loan_balance, total_owed)`, and saves unpaid remainder as `deposit_balance` (carry-in for next cycle).
+  - Supports `ADVANCE`, `BONUS`, `ADJUSTMENT` (positive/negative next-cycle corrections), `LOAN_SETTLEMENT`, `SALARY_ACCRUAL`, and `PAYOUT` (with optional `extraAdvance`).
 
 ## Finance semantics (`data/finance.ts`)
 
 | Filter | Income | Expense |
 | --- | --- | --- |
-| All crops | crop sales + inventory sales | inventory purchases |
-| Untagged | same, only rows with no crop | same, only rows with no crop |
-| One crop | crop sales and inventory sales tagged to it | inventory **used** on it, at average cost |
+| All crops | crop sales + inventory sales | inventory purchases + worker labor wages |
+| Untagged | same (rows with no crop) | inventory purchases + worker labor wages (no crop) |
+| One crop | crop sales + inventory sales tagged to it | inventory **used** on it (avg cost) + worker labor wages tagged to it |
 
-**Deliberate deviation from the server:** for a single crop, the server's `GET /farm/finance/summary` adds both tagged purchases and usage, so the same material can be counted twice. This version counts usage only. The crop profit and loss view also uses usage only, matching the server's `crop-summary`.
-
-Not included (future scope): worker wages and service-provider payments.
-
-## Demo modules
-
-`app/src/lib/future.ts` holds static sample data for Workers, Service providers, Bills, Marketplace and Cloud sync. These screens never touch the database. Replace a demo by creating a real route and removing its entry from `FUTURE_MODULES`.
+Per-crop P&L (`cropSummary`) combines revenue, material usage cost, and labor wages. Service-provider payments are demo-only (future scope).

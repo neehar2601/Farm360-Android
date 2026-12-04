@@ -6,7 +6,7 @@ import { Badge, Button, Card, Chips, Field, H, Muted, Row, Screen, Sheet, Stat, 
 import { useApp } from '@/state/AppContext';
 import { ItemForm } from '@/components/ItemForm';
 import { confirm, fail } from '@/lib/ui-helpers';
-import { fmtDate, inr, num, qty, today } from '@/lib/format';
+import { dmyToIso, fmtDate, inr, num, qty, todayDMY } from '@/lib/format';
 import { colors } from '@/lib/theme';
 
 type Mode = null | 'buy' | 'sell' | 'use' | 'edit' | 'tag';
@@ -114,7 +114,7 @@ function TxForm({ kind, unit, max, cropOptions, actOptions, onSubmit }: {
   kind: 'buy' | 'sell' | 'use'; unit: string; max?: number; cropOptions: Opt; actOptions: Opt;
   onSubmit: (v: { quantity: number; unitPrice: number; date: string; notes: string; cropId: string | null; activityType: string | null }) => Promise<void>;
 }) {
-  const [q, setQ] = useState(''); const [price, setPrice] = useState(''); const [date, setDate] = useState(today());
+  const [q, setQ] = useState(''); const [price, setPrice] = useState(''); const [date, setDate] = useState(todayDMY());
   const [notes, setNotes] = useState(''); const [crop, setCrop] = useState('NONE'); const [act, setAct] = useState('NONE');
   const [busy, setBusy] = useState(false);
   const total = num(q) * num(price);
@@ -125,14 +125,14 @@ function TxForm({ kind, unit, max, cropOptions, actOptions, onSubmit }: {
       {kind !== 'use' && Number.isFinite(total) && total > 0 ? (
         <Text style={{ marginBottom: 12, fontWeight: '700', color: kind === 'sell' ? colors.income : colors.expense }}>Total: {inr(total)}</Text>
       ) : null}
-      <Field label="Date *" value={date} onChangeText={setDate} placeholder="YYYY-MM-DD" />
+      <Field label="Date (DD-MM-YYYY) *" value={date} onChangeText={setDate} placeholder="DD-MM-YYYY" />
       {kind !== 'sell' ? <Chips label="Crop (optional)" value={crop} onChange={setCrop} options={cropOptions} /> : null}
       {kind !== 'sell' ? <Chips label="Activity (optional)" value={act} onChange={setAct} options={actOptions} /> : null}
       <Field label="Notes" value={notes} onChangeText={setNotes} multiline />
       <Button title={kind === 'buy' ? 'Record purchase' : kind === 'sell' ? 'Record sale' : 'Record usage'} loading={busy}
         onPress={async () => {
           setBusy(true);
-          try { await onSubmit({ quantity: num(q), unitPrice: kind === 'use' ? 0 : num(price), date, notes, cropId: crop === 'NONE' ? null : crop, activityType: act === 'NONE' ? null : act }); }
+          try { await onSubmit({ quantity: num(q), unitPrice: kind === 'use' ? 0 : num(price), date: dmyToIso(date, 'Date'), notes, cropId: crop === 'NONE' ? null : crop, activityType: act === 'NONE' ? null : act }); }
           catch (e) { fail(e); } finally { setBusy(false); }
         }} />
     </>

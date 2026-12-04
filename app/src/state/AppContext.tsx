@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { createRepos, setIdGenerator, type Farm, type Profile, type Repos } from '@data';
 import { DB_NAME, migrate } from '@db';
 import { randomUUID } from 'expo-crypto';
-import { openExpoDb } from '@/db/expoDb';
+import { openDb } from '@/db/openDb';
 
 interface AppState {
   repos: Repos;
@@ -43,7 +43,7 @@ export function AppProvider({ children, fallback, onError }: {
     (async () => {
       try {
         setIdGenerator(() => randomUUID());
-        const db = await openExpoDb(DB_NAME);
+        const db = await openDb(DB_NAME);
         await migrate(db);
         const r = createRepos(db);
         await load(r);

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, AppState, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Platform, StyleSheet, Text, View } from 'react-native';
 import * as Crypto from 'expo-crypto';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { Button, Field } from '@/ui';
@@ -18,7 +18,7 @@ export function LockGate({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState('');
 
   const tryBiometric = useCallback(async () => {
-    if (!profile.biometricLock) return;
+    if (!profile.biometricLock || Platform.OS === 'web') return;
     const ok = await LocalAuthentication.authenticateAsync({ promptMessage: 'Unlock Farm360' });
     if (ok.success) setLocked(false);
   }, [profile.biometricLock]);
