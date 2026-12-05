@@ -127,10 +127,10 @@ test('finance: farm-wide vs crop-tagged views', async () => {
   await r.crops.sell(crop.id, { quantity: 10, unitPrice: 250, saleDate: D });           // income 2500
 
   const all = await r.finance.summary(farm.id);
-  assert.deepEqual(all, { totalIncome: 2800, totalExpense: 1000, laborExpense: 0, materialExpense: 1000, netProfit: 1800 });
+  assert.deepEqual(all, { totalIncome: 2800, totalExpense: 1000, laborExpense: 0, materialExpense: 1000, serviceExpense: 0, netProfit: 1800 });
 
   const cropView = await r.finance.summary(farm.id, {}, crop.id);
-  assert.deepEqual(cropView, { totalIncome: 2500, totalExpense: 400, laborExpense: 0, materialExpense: 400, netProfit: 2100 });
+  assert.deepEqual(cropView, { totalIncome: 2500, totalExpense: 400, laborExpense: 0, materialExpense: 400, serviceExpense: 0, netProfit: 2100 });
 
   const outRange = await r.finance.summary(farm.id, { from: '2026-12-01', to: '2026-12-31' });
   assert.equal(outRange.netProfit, 0);
@@ -255,6 +255,46 @@ test('workers: per-day piece-rate wages (qty * rate & custom_wage) flow into ove
   assert.equal(pay.periodGross, 1950);
   assert.equal(pay.cashPaid, 1500);
   assert.equal(pay.carryForwardOut, 450);
+});
+
+test('finance: manual machine rentals & hired services flow into summary, ledger, crop P&L & delete cleanly', async () => {
+  const { r, farm } = await setup();
+  const crop = await r.crops.create(farm.id, { name: 'Paddy', plantingDate: '2026-01-01' });
+
+  // Machine rental by qty * rate (4 hours @ ₹900/hr = ₹3600) tagged to Paddy
+  const rental = await r.finance.createExpense(farm.id, {
+    sourceType: 'EQUIPMENT_RENTAL', serviceName: 'Harvester', providerName: 'Raju Tractors',
+    quantity: 4, unit: 'hours', unitRate: 900, paymentMethod: 'UPI', paidDate: D,
+    cropId: crop.id, activityType: 'PLUCKING', notes: 'Paddy harvesting',
+  });
+  assert.equal(rental.amount, 3600);
+
+  // Flat hired service (₹1200) untagged
+  const svc = await r.finance.createExpense(farm.id, {
+    sourceType: 'HIRED_SERVICE', serviceName: 'Fencing repair', amount: 1200, paidDate: D,
+  });
+  assert.equal(svc.amount, 1200);
+
+  // Summary & Crop P&L
+  const sAll = await r.finance.summary(farm.id);
+  assert.equal(sAll.serviceExpense, 4800);
+  assert.equal(sAll.totalExpense, 4800);
+
+  const sCrop = await r.finance.summary(farm.id, {}, crop.id);
+  assert.equal(sCrop.serviceExpense, 3600);
+
+  const pnl = await r.finance.cropSummary(farm.id);
+  assert.equal(pnl[0].serviceCost, 3600);
+  assert.equal(pnl[0].totalExpense, 3600);
+
+  const txs = await r.finance.transactions(farm.id);
+  assert.equal(txs.length, 2);
+  assert.equal(txs.some((t) => t.kind === 'EQUIPMENT_RENTAL' && t.title.includes('Harvester')), true);
+
+  // Delete manual expense
+  await r.finance.deleteExpense(farm.id, rental.id);
+  assert.equal((await r.finance.summary(farm.id)).serviceExpense, 1200);
+  await rejects(r.finance.deleteExpense(farm.id, rental.id), 'NOT_FOUND');
 });
 
 test('dashboard aggregates KPIs, trend and low stock', async () => {

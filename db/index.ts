@@ -3,9 +3,10 @@ import { migration001 } from './migrations/001_init';
 import { migration002 } from './migrations/002_workers';
 import { migration003 } from './migrations/003_crop_processing';
 import { migration004 } from './migrations/004_worker_piece_rate';
+import { migration005 } from './migrations/005_service_expenses';
 
 /** Ordered list of migrations. Index + 1 === schema version stored in PRAGMA user_version. */
-export const MIGRATIONS: string[][] = [migration001, migration002, migration003, migration004];
+export const MIGRATIONS: string[][] = [migration001, migration002, migration003, migration004, migration005];
 
 export const DB_NAME = 'farm360.db';
 

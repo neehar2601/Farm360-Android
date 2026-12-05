@@ -60,6 +60,8 @@ export const dashboardRepo = (db: Db) => ({
          UNION ALL SELECT wa.date, 'expense', ${DAY_WAGE_SQL}
            FROM worker_attendance wa JOIN workers w ON w.id = wa.worker_id
           WHERE wa.farm_id = ?1 AND wa.status IN ('P','H')
+         UNION ALL SELECT paid_date, 'expense', amount_paise
+           FROM service_payments WHERE farm_id = ?1
        ) WHERE date >= ?2 GROUP BY m, category`,
       [farmId, firstDay],
     );

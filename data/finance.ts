@@ -1,18 +1,28 @@
 import type { Db, SqlParam } from './db';
-import { toRupees } from './util';
-import { DAY_WAGE_SQL, EFFECTIVE_RATE_SQL } from './workers';
+import { AppError, newId, nowIso, requireDate, requireText, toPaise, toRupees } from './util';
+import { DAY_WAGE_SQL, EFFECTIVE_RATE_SQL, type PaymentMode } from './workers';
 
 export type CropFilter = 'ALL' | 'UNTAGGED' | string;
 export interface DateRange { from?: string | null; to?: string | null }
+export type ExpenseSourceType = 'EQUIPMENT_RENTAL' | 'HIRED_SERVICE';
 
 export interface FinanceSummary {
   totalIncome: number;
   totalExpense: number;
   laborExpense: number;
   materialExpense: number;
+  serviceExpense: number;
   netProfit: number;
 }
-export type TxKind = 'CROP_SALE' | 'INVENTORY_SELL' | 'INVENTORY_BUY' | 'MATERIAL_USE' | 'LABOR_WORK';
+export type TxKind =
+  | 'CROP_SALE'
+  | 'INVENTORY_SELL'
+  | 'INVENTORY_BUY'
+  | 'MATERIAL_USE'
+  | 'LABOR_WORK'
+  | 'EQUIPMENT_RENTAL'
+  | 'HIRED_SERVICE';
+
 export interface FinanceTx {
   id: string; kind: TxKind; category: 'income' | 'expense'; title: string; amount: number; date: string;
   notes: string | null; cropId: string | null; cropName: string | null; grade: string | null;
@@ -20,18 +30,31 @@ export interface FinanceTx {
 }
 export interface CropPnL {
   cropId: string; cropName: string; variety: string | null; isArchived: boolean;
-  revenue: number; materialCost: number; laborCost: number; totalExpense: number;
+  revenue: number; materialCost: number; laborCost: number; serviceCost: number; totalExpense: number;
   netProfit: number; marginPct: number | null; saleCount: number;
   grades: { grade: string; quantity: number; unit: string; revenue: number }[];
+}
+
+export interface ManualExpenseInput {
+  sourceType?: ExpenseSourceType;
+  serviceName: string;
+  providerName?: string | null;
+  amount?: number | null;
+  quantity?: number | null;
+  unit?: string | null;
+  unitRate?: number | null;
+  paymentMethod?: PaymentMode;
+  paidDate: string;
+  cropId?: string | null;
+  activityType?: string | null;
+  notes?: string | null;
 }
 
 const specificCrop = (c?: CropFilter) => !!c && c !== 'ALL' && c !== 'UNTAGGED' && c !== 'none';
 
 /**
- * Builds a UNION ALL ledger query for a date range + crop filter, including worker labor wages.
- *  - ALL: crop sales + inventory sales (income); inventory purchases + worker labor (expense).
- *  - UNTAGGED: same, restricted to rows with crop_id IS NULL.
- *  - <cropId>: income tagged to the crop; expense = material usage (at avg cost) + worker labor tagged to the crop.
+ * Builds a UNION ALL ledger query for a date range + crop filter, including worker labor wages
+ * and manual equipment rentals / hired service expenses.
  */
 function unionSql(farmId: string, range: DateRange, crop?: CropFilter) {
   const params: SqlParam[] = [];
@@ -105,6 +128,19 @@ function unionSql(farmId: string, range: DateRange, crop?: CropFilter) {
      LEFT JOIN crops c ON c.id = wa.crop_id`,
     "WHERE wa.farm_id = ? AND wa.status IN ('P','H')", 'wa.date', 'wa.crop_id',
   );
+  push(
+    `SELECT sp.id,
+       CASE WHEN sp.source_type = 'HIRED_SERVICE' THEN 'HIRED_SERVICE' ELSE 'EQUIPMENT_RENTAL' END,
+       'expense',
+       CASE WHEN sp.source_type = 'HIRED_SERVICE' THEN 'Hired Service — ' || sp.service_name || ' (' || sp.sp_name || ')'
+            ELSE 'Machine Rental — ' || sp.service_name || ' (' || sp.sp_name || ')' END,
+       sp.amount_paise, sp.paid_date,
+       'Paid via ' || sp.payment_method || CASE WHEN sp.notes IS NOT NULL AND sp.notes <> '' THEN ' · ' || sp.notes ELSE '' END,
+       sp.crop_id, c.name, NULL, sp.quantity, sp.unit, sp.unit_rate_paise, sp.sp_name, sp.activity_type, sp.created_at
+     FROM service_payments sp
+     LEFT JOIN crops c ON c.id = sp.crop_id`,
+    'WHERE sp.farm_id = ?', 'sp.paid_date', 'sp.crop_id',
+  );
 
   const cols = 'id, kind, category, title, amount_paise, date, notes, crop_id, crop_name, grade, quantity, unit, unit_price_paise, buyer_name, activity_type, created_at';
   return {
@@ -114,17 +150,80 @@ function unionSql(farmId: string, range: DateRange, crop?: CropFilter) {
 }
 
 export const financeRepo = (db: Db) => ({
+  async createExpense(farmId: string, input: ManualExpenseInput): Promise<{ id: string; amount: number }> {
+    const farm = await db.get<any>('SELECT is_active FROM farms WHERE id = ?', [farmId]);
+    if (!farm) throw new AppError('Farm not found', 'NOT_FOUND');
+    if (!farm.is_active) throw new AppError('Cannot log expenses on an archived farm', 'FARM_DELETED');
+
+    const serviceName = requireText(input.serviceName, 'Machine / service name').slice(0, 255);
+    const sourceType: ExpenseSourceType = input.sourceType === 'HIRED_SERVICE' ? 'HIRED_SERVICE' : 'EQUIPMENT_RENTAL';
+    const providerName = input.providerName?.trim().slice(0, 255) || 'Direct Hire';
+    const paidDate = requireDate(input.paidDate, 'Paid date');
+    const paymentMethod = (input.paymentMethod || 'CASH').toUpperCase().slice(0, 30);
+    const activityType = input.activityType?.trim().toUpperCase().slice(0, 50) || null;
+    const notes = input.notes?.trim() || null;
+
+    const hasQty = input.quantity !== undefined && input.quantity !== null;
+    const hasRate = input.unitRate !== undefined && input.unitRate !== null;
+    const hasAmt = input.amount !== undefined && input.amount !== null;
+
+    let normQty: number | null = null;
+    let normUnit: string | null = null;
+    let normRatePaise: number | null = null;
+    let amountPaise = 0;
+
+    if (hasQty && hasRate) {
+      const q = Number(input.quantity);
+      const r = Number(input.unitRate);
+      if (!Number.isFinite(q) || q <= 0) throw new AppError('Quantity must be greater than 0');
+      if (!Number.isFinite(r) || r < 0) throw new AppError('Unit rate must be 0 or more');
+      normQty = q;
+      normUnit = input.unit?.trim().slice(0, 30) || 'hours';
+      normRatePaise = toPaise(r);
+      amountPaise = hasAmt && Number(input.amount) > 0 ? toPaise(Number(input.amount)) : Math.round(q * normRatePaise);
+    } else if (hasAmt) {
+      const a = Number(input.amount);
+      if (!Number.isFinite(a) || a <= 0) throw new AppError('Amount must be greater than 0');
+      amountPaise = toPaise(a);
+    } else {
+      throw new AppError('Provide amount, or quantity and unit rate');
+    }
+    if (amountPaise <= 0) throw new AppError('Total amount must be greater than 0');
+
+    const id = newId();
+    await db.run(
+      `INSERT INTO service_payments
+         (id,farm_id,source_type,sp_name,service_name,amount_paise,payment_method,paid_date,crop_id,activity_type,quantity,unit,unit_rate_paise,notes,created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [
+        id, farmId, sourceType, providerName, serviceName, amountPaise, paymentMethod, paidDate,
+        input.cropId || null, activityType, normQty, normUnit, normRatePaise, notes, nowIso(),
+      ],
+    );
+    return { id, amount: toRupees(amountPaise) };
+  },
+
+  async deleteExpense(farmId: string, expenseId: string): Promise<void> {
+    const row = await db.get<any>(
+      `SELECT id FROM service_payments WHERE id = ? AND farm_id = ? AND source_type <> 'MARKETPLACE'`,
+      [expenseId, farmId],
+    );
+    if (!row) throw new AppError('Manual expense not found', 'NOT_FOUND');
+    await db.run('DELETE FROM service_payments WHERE id = ? AND farm_id = ?', [expenseId, farmId]);
+  },
+
   async summary(farmId: string, range: DateRange = {}, crop?: CropFilter): Promise<FinanceSummary> {
     const { sql, params } = unionSql(farmId, range, crop);
     const rows = await db.all<{ category: string; kind: TxKind; total: number }>(
       `SELECT category, kind, SUM(amount_paise) AS total FROM (${sql}) GROUP BY category, kind`, params,
     );
-    let inc = 0, exp = 0, labor = 0, mat = 0;
+    let inc = 0, exp = 0, labor = 0, mat = 0, svc = 0;
     for (const r of rows) {
       if (r.category === 'income') inc += r.total;
       else {
         exp += r.total;
         if (r.kind === 'LABOR_WORK') labor += r.total;
+        else if (r.kind === 'EQUIPMENT_RENTAL' || r.kind === 'HIRED_SERVICE') svc += r.total;
         else mat += r.total;
       }
     }
@@ -133,6 +232,7 @@ export const financeRepo = (db: Db) => ({
       totalExpense: toRupees(exp),
       laborExpense: toRupees(labor),
       materialExpense: toRupees(mat),
+      serviceExpense: toRupees(svc),
       netProfit: toRupees(inc - exp),
     };
   },
@@ -154,7 +254,7 @@ export const financeRepo = (db: Db) => ({
     }));
   },
 
-  /** Per-crop P&L: revenue from crop sales, material cost from inventory usage, labor cost from attendance wage history. */
+  /** Per-crop P&L: revenue from crop sales, material cost, labor wages, and tagged machine rentals/hired services. */
   async cropSummary(farmId: string, range: DateRange = {}): Promise<CropPnL[]> {
     const dateSql = (col: string, p: SqlParam[]) => {
       let s = '';
@@ -182,17 +282,25 @@ export const financeRepo = (db: Db) => ({
         WHERE wa.farm_id = ? AND wa.status IN ('P','H') AND wa.crop_id IS NOT NULL${dateSql('wa.date', lp)}
         GROUP BY wa.crop_id`, lp,
     );
+    const svcp: SqlParam[] = [farmId];
+    const services = await db.all<any>(
+      `SELECT crop_id, SUM(amount_paise) AS cost
+         FROM service_payments
+        WHERE farm_id = ? AND crop_id IS NOT NULL${dateSql('paid_date', svcp)}
+        GROUP BY crop_id`, svcp,
+    );
     return crops
       .map((c): CropPnL => {
         const cs = sales.filter((s) => s.crop_id === c.id);
         const rev = cs.reduce((a, s) => a + s.rev, 0);
         const matCost = Math.round(uses.find((u) => u.crop_id === c.id)?.cost ?? 0);
         const labCost = Math.round(labor.find((l) => l.crop_id === c.id)?.cost ?? 0);
-        const totExp = matCost + labCost;
+        const svcCost = Math.round(services.find((x) => x.crop_id === c.id)?.cost ?? 0);
+        const totExp = matCost + labCost + svcCost;
         return {
           cropId: c.id, cropName: c.name, variety: c.variety, isArchived: !!c.is_archived,
           revenue: toRupees(rev), materialCost: toRupees(matCost), laborCost: toRupees(labCost),
-          totalExpense: toRupees(totExp), netProfit: toRupees(rev - totExp),
+          serviceCost: toRupees(svcCost), totalExpense: toRupees(totExp), netProfit: toRupees(rev - totExp),
           marginPct: rev > 0 ? Math.round(((rev - totExp) / rev) * 1000) / 10 : null,
           saleCount: cs.reduce((a, s) => a + s.n, 0),
           grades: cs.map((s) => ({ grade: s.grade, quantity: s.qty, unit: s.unit, revenue: toRupees(s.rev) })),

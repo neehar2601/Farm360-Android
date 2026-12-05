@@ -319,8 +319,8 @@ export const PAGE_GUIDES: Record<GuideId, PageGuide> = {
       { text: 'Switch between Transactions, Crop P&L, and Labor Activities.', tourStepIndex: 2 },
     ],
     howToMakeEntries: [
-      { text: 'Finance updates automatically — no duplicate data entry needed.', tourStepIndex: 1 },
-      { text: 'Income comes from Crop Sales (Farm tab) and Inventory Sales (Stock tab); Expenses come from Inventory Purchases and Worker Attendance.', tourStepIndex: 2 },
+      { text: 'Sales, stock purchases, and worker wages flow here automatically — and tap "+ Log Machine Rental / Expense" to record tractor/harvester rentals or hired services.', tourStepIndex: 1 },
+      { text: 'Income comes from Crop Sales (Farm tab) and Inventory Sales (Stock tab); Expenses come from Inventory Purchases, Worker Attendance, and Machine Rentals.', tourStepIndex: 2 },
     ],
     components: [
       { name: '📅 Date & Crop Filters', desc: 'Filter all KPIs and lists by time period and crop.', tourStepIndex: 0 },
