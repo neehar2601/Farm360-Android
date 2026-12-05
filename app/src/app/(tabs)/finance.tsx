@@ -24,14 +24,15 @@ export default function FinanceTab() {
   const { data, reload } = useLoad(async () => {
     if (!farmId) return null;
     const r = rangeFor(range);
-    const [crops, summary, txs, pnl, activities] = await Promise.all([
+    const [crops, summary, txs, workerTxs, pnl, activities] = await Promise.all([
       repos.crops.list(farmId, false),
       repos.finance.summary(farmId, r, crop),
       repos.finance.transactions(farmId, r, crop, { limit: 300 }),
+      repos.workers.transactions(farmId, { from: r.from ?? undefined, to: r.to ?? undefined, limit: 200 }),
       repos.finance.cropSummary(farmId, r),
       repos.workers.activityBreakdown(farmId, { from: r.from, to: r.to, cropId: crop }),
     ]);
-    return { crops, summary, txs, pnl, activities };
+    return { crops, summary, txs, workerTxs, pnl, activities };
   }, [repos, farmId, range, crop]);
 
   if (!activeFarm) return <Screen><NeedFarm /></Screen>;
@@ -39,6 +40,38 @@ export default function FinanceTab() {
   const specific = crop !== 'ALL' && crop !== 'UNTAGGED';
   const cropOptions = [{ value: 'NONE', label: 'No crop' }, ...(data?.crops ?? []).map((c) => ({ value: c.id, label: c.name }))];
   const actOptions = [{ value: 'NONE', label: 'None' }, ...ACTIVITIES.map((a) => ({ value: a as string, label: a.charAt(0) + a.slice(1).toLowerCase() }))];
+
+  // Mirror FinancePage.jsx (ef3ce6c):
+  // - Farm Overview ('ALL'): actual cash-flow ledger (excludes daily LABOR_WORK & MATERIAL_USE,
+  //   includes worker salary payouts, advances, bonuses & loan repayments).
+  // - Specific Crop / Untagged: cost-allocation ledger (includes daily LABOR_WORK & MATERIAL_USE).
+  const ledgerRows = (() => {
+    const base = data?.txs ?? [];
+    if (crop !== 'ALL') return base;
+    const cashWorkerRows = (data?.workerTxs ?? [])
+      .filter((w) => ['PAYOUT', 'ADVANCE', 'BONUS', 'LOAN_SETTLEMENT'].includes(w.type) && w.amount > 0)
+      .map((w) => ({
+        id: `wtx-${w.id}`,
+        kind: 'WORKER_CASH' as const,
+        category: (w.type === 'LOAN_SETTLEMENT' ? 'income' : 'expense') as 'income' | 'expense',
+        title: `${w.type === 'PAYOUT' ? 'Salary Payout' : w.type === 'ADVANCE' ? 'Worker Advance' : w.type === 'BONUS' ? 'Worker Bonus' : 'Loan Repayment'} — ${w.workerName}`,
+        amount: w.amount,
+        date: w.paymentDate,
+        notes: `${w.paymentMode}${w.loanDeducted > 0 ? ` · loan deducted ${inr(w.loanDeducted)}` : ''}${w.notes ? ` · ${w.notes}` : ''}`,
+        cropId: null,
+        cropName: null,
+        grade: null,
+        quantity: null,
+        unit: null,
+        unitPrice: null,
+        buyerName: null,
+        activityType: null,
+      }));
+    return [
+      ...base.filter((t) => t.kind !== 'LABOR_WORK' && t.kind !== 'MATERIAL_USE'),
+      ...cashWorkerRows,
+    ].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  })();
 
   return (
     <Screen>
@@ -80,9 +113,15 @@ export default function FinanceTab() {
       </TourTarget>
 
       {view === 'tx' ? (
-        !data || data.txs.length === 0 ? <Card><Empty title="No transactions" hint="Record crop sales, stock purchases, worker attendance, or machine rentals to see entries here." /></Card> : (
+        <>
+          <Muted style={{ marginBottom: 8 }}>
+            {crop === 'ALL'
+              ? 'Cash-flow ledger (sales, stock buys, machine rentals & worker payouts). Pick a crop above for daily labor & material usage.'
+              : 'Crop-level ledger (sales, daily labor, material usages & crop-tagged rentals).'}
+          </Muted>
+          {ledgerRows.length === 0 ? <Card><Empty title="No transactions" hint="Record crop sales, stock purchases, worker payouts, or machine rentals to see entries here." /></Card> : (
           <Card>
-            {data.txs.map((t, i) => {
+            {ledgerRows.map((t, i) => {
               const isManual = t.kind === 'EQUIPMENT_RENTAL' || t.kind === 'HIRED_SERVICE';
               return (
                 <Row key={`${t.kind}-${t.id}`} style={{ paddingVertical: 8, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border }}>
@@ -91,7 +130,7 @@ export default function FinanceTab() {
                     <Muted>
                       {fmtDate(t.date)}{t.quantity != null ? ` · ${qty(t.quantity)} ${t.unit ?? ''}` : ''}{t.buyerName && t.kind === 'CROP_SALE' ? ` · ${t.buyerName}` : ''}
                     </Muted>
-                    {t.notes && (t.kind === 'LABOR_WORK' || isManual) ? <Muted>{t.notes}</Muted> : null}
+                    {t.notes && (t.kind === 'LABOR_WORK' || isManual || t.kind === 'WORKER_CASH') ? <Muted>{t.notes}</Muted> : null}
                     {t.cropName && t.kind !== 'CROP_SALE' ? <Badge text={t.cropName} tone="muted" /> : null}
                   </View>
                   <Row style={{ gap: 8 }}>
@@ -114,7 +153,8 @@ export default function FinanceTab() {
               );
             })}
           </Card>
-        )
+          )}
+        </>
       ) : view === 'pnl' ? (
         <>
           <H>Per-crop result</H>

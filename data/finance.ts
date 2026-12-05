@@ -108,12 +108,12 @@ function unionSql(farmId: string, range: DateRange, crop?: CropFilter) {
     `SELECT wa.id, 'LABOR_WORK', 'expense', 'Labor Wage — ' || w.name,
        ${DAY_WAGE_SQL}, wa.date,
        CASE
-         WHEN wa.wage_type = 'PIECE_RATE' AND wa.work_quantity IS NOT NULL
-           THEN wa.work_quantity || ' ' || COALESCE(wa.work_unit, 'units') || ' (piece-rate) · ' || COALESCE(wa.activity_type, 'GENERAL')
+         WHEN wa.wage_type = 'PIECE_RATE' AND wa.work_quantity IS NOT NULL AND wa.unit_rate_paise IS NOT NULL
+           THEN wa.work_quantity || ' ' || COALESCE(wa.work_unit, 'units') || ' × ₹' || (wa.unit_rate_paise / 100.0) || '/' || COALESCE(wa.work_unit, 'unit') || ' on ' || COALESCE(wa.activity_type, 'GENERAL')
          WHEN wa.wage_type = 'PIECE_RATE'
-           THEN 'Piece-rate · ' || COALESCE(wa.activity_type, 'GENERAL')
-         WHEN wa.status = 'P' THEN '1.0 day · ' || COALESCE(wa.activity_type, 'GENERAL')
-         ELSE '0.5 day · ' || COALESCE(wa.activity_type, 'GENERAL')
+           THEN 'Piece-rate on ' || COALESCE(wa.activity_type, 'GENERAL')
+         WHEN wa.status = 'P' THEN '1.0 worker-day on ' || COALESCE(wa.activity_type, 'GENERAL')
+         ELSE '0.5 worker-day on ' || COALESCE(wa.activity_type, 'GENERAL')
        END,
        wa.crop_id, c.name, NULL,
        CASE WHEN wa.wage_type = 'PIECE_RATE' AND wa.work_quantity IS NOT NULL THEN wa.work_quantity
