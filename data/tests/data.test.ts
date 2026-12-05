@@ -137,7 +137,8 @@ test('finance: farm-wide vs crop-tagged views', async () => {
 
   const txs = await r.finance.transactions(farm.id);
   assert.equal(txs.length, 3);
-  assert.equal((await r.finance.transactions(farm.id, {}, 'UNTAGGED')).length, 2);
+  // UNTAGGED is cost-allocation mode: inventory sell (crop_id NULL) only (buy is excluded in non-ALL, use was tagged to crop)
+  assert.equal((await r.finance.transactions(farm.id, {}, 'UNTAGGED')).length, 1);
 
   const pnl = await r.finance.cropSummary(farm.id);
   assert.equal(pnl.length, 1);
@@ -199,13 +200,20 @@ test('workers: effective-dated wage history, attendance lock, settle-and-lock pa
   assert.equal(ov.unpaidCarryforwardSalary, 750);
   assert.equal(ov.loanBalance, 100);
 
-  // Finance & Crop P&L include labor wages (500 + 250 + 600 = 1350 on crop; +600 untagged = 1950 total)
+  // Farm Overview ('ALL') is cash-flow ONLY: advance (400) + bonus (150) + payout cash (1000) = 1550; NO daily LABOR_WORK rows!
   const finAll = await r.finance.summary(farm.id);
-  assert.equal(finAll.laborExpense, 1950);
-  assert.equal(finAll.totalExpense, 1950);
+  assert.equal(finAll.laborExpense, 1550);
+  assert.equal(finAll.totalExpense, 1550);
+  const allTxs = await r.finance.transactions(farm.id);
+  assert.equal(allTxs.some((t) => t.kind === 'LABOR_WORK'), false);
+  assert.equal(allTxs.some((t) => t.kind === 'WORKER_PAYOUT'), true);
 
+  // Crop-level view shows daily LABOR_WORK tagged to that crop (500 + 250 + 600 = 1350) and NO farm-wide payouts
   const finCrop = await r.finance.summary(farm.id, {}, crop.id);
   assert.equal(finCrop.laborExpense, 1350);
+  const cropTxs = await r.finance.transactions(farm.id, {}, crop.id);
+  assert.equal(cropTxs.some((t) => t.kind === 'LABOR_WORK'), true);
+  assert.equal(cropTxs.some((t) => t.kind === 'WORKER_PAYOUT'), false);
 
   const pnl = await r.finance.cropSummary(farm.id);
   assert.equal(pnl[0].laborCost, 1350);
@@ -242,19 +250,22 @@ test('workers: per-day piece-rate wages (qty * rate & custom_wage) flow into ove
   assert.equal(ov.unsettledGross, 1950);
   assert.equal(ov.unpaidCarryforwardSalary, 1950);
 
-  // Finance summary, Crop P&L & Activity breakdown reflect piece-rate
-  assert.equal((await r.finance.summary(farm.id)).laborExpense, 1950);
+  // Crop P&L & Activity breakdown reflect piece-rate (600 + 850 = 1450)
   const pnl = await r.finance.cropSummary(farm.id);
   assert.equal(pnl[0].laborCost, 1450); // 600 + 850
   const acts = await r.workers.activityBreakdown(farm.id);
   assert.equal(acts.find((a) => a.activityType === 'DEHUSKING')?.totalLaborCost, 600);
   assert.equal(acts.find((a) => a.activityType === 'PLUCKING')?.totalLaborCost, 850);
 
-  // Settle payout honours piece-rate gross (1950)
+  // Before payout, Farm Overview cash-flow laborExpense is 0 (no cash paid yet)
+  assert.equal((await r.finance.summary(farm.id)).laborExpense, 0);
+
+  // Settle payout honours piece-rate gross (1950) and records ₹1500 cash payout in Farm Overview
   const pay = await r.workers.processPayout(farm.id, { workerId: w.id, amount: 1500, paymentDate: '2026-11-03' });
   assert.equal(pay.periodGross, 1950);
   assert.equal(pay.cashPaid, 1500);
   assert.equal(pay.carryForwardOut, 450);
+  assert.equal((await r.finance.summary(farm.id)).laborExpense, 1500);
 });
 
 test('finance: manual machine rentals & hired services flow into summary, ledger, crop P&L & delete cleanly', async () => {

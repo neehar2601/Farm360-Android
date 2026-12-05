@@ -1,6 +1,5 @@
 import type { Db } from './db';
 import { financeRepo, type DateRange, type FinanceSummary, type FinanceTx } from './finance';
-import { DAY_WAGE_SQL } from './workers';
 import { toRupees, todayStr } from './util';
 
 export interface TrendPoint { monthKey: string; label: string; income: number; expense: number }
@@ -57,9 +56,9 @@ export const dashboardRepo = (db: Db) => ({
          SELECT sale_date AS date, 'income' AS category, total_amount_paise AS amount_paise FROM crop_sales WHERE farm_id = ?1
          UNION ALL SELECT transaction_date, 'income', total_amount_paise FROM inventory_transactions WHERE farm_id = ?1 AND type='sell'
          UNION ALL SELECT transaction_date, 'expense', total_amount_paise FROM inventory_transactions WHERE farm_id = ?1 AND type='buy'
-         UNION ALL SELECT wa.date, 'expense', ${DAY_WAGE_SQL}
-           FROM worker_attendance wa JOIN workers w ON w.id = wa.worker_id
-          WHERE wa.farm_id = ?1 AND wa.status IN ('P','H')
+         UNION ALL SELECT payment_date, CASE WHEN type='LOAN_SETTLEMENT' THEN 'income' ELSE 'expense' END, amount_paise
+           FROM worker_transactions
+          WHERE farm_id = ?1 AND type IN ('PAYOUT','ADVANCE','BONUS','LOAN_SETTLEMENT') AND amount_paise > 0
          UNION ALL SELECT paid_date, 'expense', amount_paise
            FROM service_payments WHERE farm_id = ?1
        ) WHERE date >= ?2 GROUP BY m, category`,

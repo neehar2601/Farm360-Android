@@ -20,6 +20,10 @@ export type TxKind =
   | 'INVENTORY_BUY'
   | 'MATERIAL_USE'
   | 'LABOR_WORK'
+  | 'WORKER_PAYOUT'
+  | 'WORKER_ADVANCE'
+  | 'WORKER_BONUS'
+  | 'WORKER_LOAN_REPAY'
   | 'EQUIPMENT_RENTAL'
   | 'HIRED_SERVICE';
 
@@ -50,18 +54,35 @@ export interface ManualExpenseInput {
   notes?: string | null;
 }
 
+const isFarmOverview = (c?: CropFilter) => !c || c === 'ALL';
 const specificCrop = (c?: CropFilter) => !!c && c !== 'ALL' && c !== 'UNTAGGED' && c !== 'none';
 
 /**
- * Builds a UNION ALL ledger query for a date range + crop filter, including worker labor wages
- * and manual equipment rentals / hired service expenses.
+ * Builds a UNION ALL ledger query for a date range + crop filter:
+ *
+ *  - Farm Overview (`ALL`): **Cash-Flow Ledger**
+ *      Income  = Crop Sales + Inventory Sales + Worker Loan Repayments
+ *      Expense = Inventory Purchases + Machine Rentals / Hired Services
+ *                + Worker Cash Payouts / Advances / Bonuses
+ *      (Excludes daily LABOR_WORK accruals and MATERIAL_USE stock consumption so
+ *       daily salary and salary settlements NEVER both appear.)
+ *
+ *  - Specific Crop / `UNTAGGED`: **Cost-Allocation Ledger**
+ *      Income  = Crop Sales + Inventory Sales (for that crop / untagged)
+ *      Expense = Material Usage (at avg cost) + Daily LABOR_WORK (wage history / piece-rate)
+ *                + Crop-tagged Machine Rentals / Hired Services
+ *      (Excludes farm-wide worker payouts/advances.)
  */
 function unionSql(farmId: string, range: DateRange, crop?: CropFilter) {
   const params: SqlParam[] = [];
-  const add = (dateCol: string, cropCol: string) => {
+  const addDate = (dateCol: string) => {
     let sql = '';
     if (range.from) { sql += ` AND ${dateCol} >= ?`; params.push(range.from); }
     if (range.to) { sql += ` AND ${dateCol} <= ?`; params.push(range.to); }
+    return sql;
+  };
+  const add = (dateCol: string, cropCol: string) => {
+    let sql = addDate(dateCol);
     if (crop === 'UNTAGGED' || crop === 'none') sql += ` AND ${cropCol} IS NULL`;
     else if (specificCrop(crop)) { sql += ` AND ${cropCol} = ?`; params.push(crop!); }
     return sql;
@@ -88,14 +109,43 @@ function unionSql(farmId: string, range: DateRange, crop?: CropFilter) {
      FROM inventory_transactions t JOIN inventory_items i ON i.id = t.item_id LEFT JOIN crops c ON c.id = t.crop_id`,
     "WHERE t.farm_id = ? AND t.type = 'sell'", 't.transaction_date', 't.crop_id',
   );
-  if (!specificCrop(crop)) {
+
+  if (isFarmOverview(crop)) {
+    // Cash-flow mode: inventory purchases + actual worker cash payouts/advances/bonuses/loan repayments
     push(
       `SELECT t.id, 'INVENTORY_BUY', 'expense', 'Inventory Purchase — ' || i.name, t.total_amount_paise, t.transaction_date, t.notes,
          t.crop_id, c.name, NULL, t.quantity, i.unit, t.unit_price_paise, NULL, t.activity_type, t.created_at
        FROM inventory_transactions t JOIN inventory_items i ON i.id = t.item_id LEFT JOIN crops c ON c.id = t.crop_id`,
       "WHERE t.farm_id = ? AND t.type = 'buy'", 't.transaction_date', 't.crop_id',
     );
+    params.push(farmId);
+    const wtDate = addDate('wt.payment_date');
+    parts.push(
+      `SELECT wt.id,
+         CASE wt.type
+           WHEN 'PAYOUT' THEN 'WORKER_PAYOUT'
+           WHEN 'ADVANCE' THEN 'WORKER_ADVANCE'
+           WHEN 'BONUS' THEN 'WORKER_BONUS'
+           ELSE 'WORKER_LOAN_REPAY'
+         END,
+         CASE WHEN wt.type = 'LOAN_SETTLEMENT' THEN 'income' ELSE 'expense' END,
+         CASE wt.type
+           WHEN 'PAYOUT' THEN 'Salary Payout — ' || w.name
+           WHEN 'ADVANCE' THEN 'Worker Advance — ' || w.name
+           WHEN 'BONUS' THEN 'Worker Bonus — ' || w.name
+           ELSE 'Loan Repayment — ' || w.name
+         END,
+         wt.amount_paise, wt.payment_date,
+         'Paid via ' || COALESCE(wt.payment_mode, 'CASH')
+           || CASE WHEN wt.loan_deducted_paise > 0 THEN ' · loan deducted ₹' || (wt.loan_deducted_paise / 100.0) ELSE '' END
+           || CASE WHEN wt.notes IS NOT NULL AND wt.notes <> '' THEN ' · ' || wt.notes ELSE '' END,
+         NULL, NULL, NULL, NULL, NULL, NULL, w.name, NULL, wt.created_at
+       FROM worker_transactions wt
+       JOIN workers w ON w.id = wt.worker_id
+       WHERE wt.farm_id = ? AND wt.type IN ('PAYOUT','ADVANCE','BONUS','LOAN_SETTLEMENT') AND wt.amount_paise > 0${wtDate}`,
+    );
   } else {
+    // Crop / Untagged cost-allocation mode: material usage + daily labor wages
     push(
       `SELECT t.id, 'MATERIAL_USE', 'expense', 'Material Usage — ' || i.name,
          CAST(ROUND(t.quantity * i.avg_unit_cost_paise) AS INTEGER), t.transaction_date, t.notes,
@@ -103,31 +153,32 @@ function unionSql(farmId: string, range: DateRange, crop?: CropFilter) {
        FROM inventory_transactions t JOIN inventory_items i ON i.id = t.item_id LEFT JOIN crops c ON c.id = t.crop_id`,
       "WHERE t.farm_id = ? AND t.type = 'use'", 't.transaction_date', 't.crop_id',
     );
+    push(
+      `SELECT wa.id, 'LABOR_WORK', 'expense', 'Labor Wage — ' || w.name,
+         ${DAY_WAGE_SQL}, wa.date,
+         CASE
+           WHEN wa.wage_type = 'PIECE_RATE' AND wa.work_quantity IS NOT NULL AND wa.unit_rate_paise IS NOT NULL
+             THEN wa.work_quantity || ' ' || COALESCE(wa.work_unit, 'units') || ' × ₹' || (wa.unit_rate_paise / 100.0) || '/' || COALESCE(wa.work_unit, 'unit') || ' on ' || COALESCE(wa.activity_type, 'GENERAL')
+           WHEN wa.wage_type = 'PIECE_RATE'
+             THEN 'Piece-rate on ' || COALESCE(wa.activity_type, 'GENERAL')
+           WHEN wa.status = 'P' THEN '1.0 worker-day on ' || COALESCE(wa.activity_type, 'GENERAL')
+           ELSE '0.5 worker-day on ' || COALESCE(wa.activity_type, 'GENERAL')
+         END,
+         wa.crop_id, c.name, NULL,
+         CASE WHEN wa.wage_type = 'PIECE_RATE' AND wa.work_quantity IS NOT NULL THEN wa.work_quantity
+              WHEN wa.status = 'P' THEN 1.0 ELSE 0.5 END,
+         CASE WHEN wa.wage_type = 'PIECE_RATE' AND wa.work_quantity IS NOT NULL THEN COALESCE(wa.work_unit, 'units')
+              ELSE 'days' END,
+         CASE WHEN wa.wage_type = 'PIECE_RATE' AND wa.unit_rate_paise IS NOT NULL THEN wa.unit_rate_paise
+              ELSE ${EFFECTIVE_RATE_SQL} END,
+         NULL, wa.activity_type, wa.created_at
+       FROM worker_attendance wa
+       JOIN workers w ON w.id = wa.worker_id
+       LEFT JOIN crops c ON c.id = wa.crop_id`,
+      "WHERE wa.farm_id = ? AND wa.status IN ('P','H')", 'wa.date', 'wa.crop_id',
+    );
   }
-  push(
-    `SELECT wa.id, 'LABOR_WORK', 'expense', 'Labor Wage — ' || w.name,
-       ${DAY_WAGE_SQL}, wa.date,
-       CASE
-         WHEN wa.wage_type = 'PIECE_RATE' AND wa.work_quantity IS NOT NULL AND wa.unit_rate_paise IS NOT NULL
-           THEN wa.work_quantity || ' ' || COALESCE(wa.work_unit, 'units') || ' × ₹' || (wa.unit_rate_paise / 100.0) || '/' || COALESCE(wa.work_unit, 'unit') || ' on ' || COALESCE(wa.activity_type, 'GENERAL')
-         WHEN wa.wage_type = 'PIECE_RATE'
-           THEN 'Piece-rate on ' || COALESCE(wa.activity_type, 'GENERAL')
-         WHEN wa.status = 'P' THEN '1.0 worker-day on ' || COALESCE(wa.activity_type, 'GENERAL')
-         ELSE '0.5 worker-day on ' || COALESCE(wa.activity_type, 'GENERAL')
-       END,
-       wa.crop_id, c.name, NULL,
-       CASE WHEN wa.wage_type = 'PIECE_RATE' AND wa.work_quantity IS NOT NULL THEN wa.work_quantity
-            WHEN wa.status = 'P' THEN 1.0 ELSE 0.5 END,
-       CASE WHEN wa.wage_type = 'PIECE_RATE' AND wa.work_quantity IS NOT NULL THEN COALESCE(wa.work_unit, 'units')
-            ELSE 'days' END,
-       CASE WHEN wa.wage_type = 'PIECE_RATE' AND wa.unit_rate_paise IS NOT NULL THEN wa.unit_rate_paise
-            ELSE ${EFFECTIVE_RATE_SQL} END,
-       NULL, wa.activity_type, wa.created_at
-     FROM worker_attendance wa
-     JOIN workers w ON w.id = wa.worker_id
-     LEFT JOIN crops c ON c.id = wa.crop_id`,
-    "WHERE wa.farm_id = ? AND wa.status IN ('P','H')", 'wa.date', 'wa.crop_id',
-  );
+
   push(
     `SELECT sp.id,
        CASE WHEN sp.source_type = 'HIRED_SERVICE' THEN 'HIRED_SERVICE' ELSE 'EQUIPMENT_RENTAL' END,
@@ -222,7 +273,7 @@ export const financeRepo = (db: Db) => ({
       if (r.category === 'income') inc += r.total;
       else {
         exp += r.total;
-        if (r.kind === 'LABOR_WORK') labor += r.total;
+        if (r.kind === 'LABOR_WORK' || r.kind === 'WORKER_PAYOUT' || r.kind === 'WORKER_ADVANCE' || r.kind === 'WORKER_BONUS') labor += r.total;
         else if (r.kind === 'EQUIPMENT_RENTAL' || r.kind === 'HIRED_SERVICE') svc += r.total;
         else mat += r.total;
       }
