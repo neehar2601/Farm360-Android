@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { Dimensions, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
-import { PAGE_GUIDES, type GuideId } from '@/lib/guides';
+import { PAGE_GUIDES, type GuideId, type PreviewKind } from '@/lib/guides';
 import { Badge, Button, Card, H, Muted, Row } from '@/ui';
 import { colors, radius, space } from '@/lib/theme';
 
@@ -56,10 +56,7 @@ export function GuideProvider({ children }: { children: React.ReactNode }) {
   const [seen, setSeen] = useState<Record<string, boolean>>({});
   const [loaded, setLoaded] = useState(false);
 
-  // Full guide modal state
   const [modalId, setModalId] = useState<GuideId | null>(null);
-
-  // Live spotlight tour state
   const [tourId, setTourId] = useState<GuideId | null>(null);
   const [stepIdx, setStepIdx] = useState(0);
   const [rect, setRect] = useState<Rect | null>(null);
@@ -120,10 +117,10 @@ export function GuideProvider({ children }: { children: React.ReactNode }) {
 
   const isSeen = useCallback((id: GuideId) => !loaded || Boolean(seen[id]), [loaded, seen]);
 
-  // Measure the active tour step's target element on screen
   const tourGuide = tourId ? PAGE_GUIDES[tourId] : null;
   const currentStep = tourGuide ? tourGuide.tourSteps[stepIdx] ?? null : null;
 
+  // Measure ONLY the exact target element for this step. Never point to an unrelated element!
   useEffect(() => {
     if (!tourId || !currentStep) {
       setRect(null);
@@ -131,18 +128,18 @@ export function GuideProvider({ children }: { children: React.ReactNode }) {
     }
 
     let cancelled = false;
+    const { height: winH } = Dimensions.get('window');
+
     const measure = () => {
-      const node =
-        targetsRef.current.get(currentStep.target) ||
-        (currentStep.fallbackTarget ? targetsRef.current.get(currentStep.fallbackTarget) : undefined);
+      const node = targetsRef.current.get(currentStep.target);
       if (!node || typeof node.measureInWindow !== 'function') {
         if (!cancelled) setRect(null);
         return;
       }
       node.measureInWindow((x, y, width, height) => {
         if (cancelled) return;
-        if (width > 0 && height > 0) setRect({ x, y, width, height });
-        else setRect(null);
+        const onScreen = width > 0 && height > 0 && y + height > 20 && y < winH - 30;
+        setRect(onScreen ? { x, y, width, height } : null);
       });
     };
 
@@ -169,7 +166,7 @@ export function GuideProvider({ children }: { children: React.ReactNode }) {
                     <Text style={{ fontSize: 22 }}>{modalGuide.icon}</Text>
                     <Text style={s.sheetTitle}>How to Use: {modalGuide.name}</Text>
                   </Row>
-                  <Muted>Tap any item below or start the tour to highlight it on screen.</Muted>
+                  <Muted>Tap any item below or start the tour to see it highlighted on screen.</Muted>
                 </View>
                 <Pressable onPress={() => setModalId(null)} hitSlop={12}>
                   <Text style={{ fontSize: 22, color: colors.muted }}>✕</Text>
@@ -224,7 +221,7 @@ export function GuideProvider({ children }: { children: React.ReactNode }) {
         </View>
       </Modal>
 
-      {/* ── 2. LIVE SPOTLIGHT COACH-MARK OVERLAY (points directly at buttons/sections) ── */}
+      {/* ── 2. LIVE SPOTLIGHT COACH-MARK OVERLAY (or visual sample preview if element not yet created) ── */}
       <SpotlightOverlay
         visible={tourGuide !== null && currentStep !== null}
         guide={tourGuide}
@@ -241,6 +238,194 @@ export function GuideProvider({ children }: { children: React.ReactNode }) {
       />
     </Ctx.Provider>
   );
+}
+
+/**
+ * Miniature visual preview shown ONLY when the real UI element isn't on screen yet
+ * (e.g., farmer hasn't added a farm, crop, worker, or stock item yet).
+ * Never writes anything to the database.
+ */
+function StepPreview({ kind }: { kind: PreviewKind }) {
+  switch (kind) {
+    case 'dash-range':
+    case 'fin-filters':
+      return (
+        <View style={s.prevBox}>
+          <Row style={{ justifyContent: 'flex-start', gap: 6, flexWrap: 'wrap' }}>
+            <View style={[s.prevChip, { backgroundColor: colors.primary }]}><Text style={{ color: '#fff', fontSize: 11, fontWeight: '700' }}>This FY</Text></View>
+            <View style={s.prevChip}><Text style={s.prevChipTxt}>This month</Text></View>
+            <View style={s.prevChip}><Text style={s.prevChipTxt}>3 months</Text></View>
+            <View style={s.prevChip}><Text style={s.prevChipTxt}>All time</Text></View>
+          </Row>
+        </View>
+      );
+    case 'dash-kpis':
+    case 'fin-kpis':
+      return (
+        <View style={s.prevBox}>
+          <Row style={{ gap: 6 }}>
+            <View style={s.prevStat}><Text style={s.prevLabel}>Income</Text><Text style={[s.prevVal, { color: colors.income }]}>₹1,56,200</Text></View>
+            <View style={s.prevStat}><Text style={s.prevLabel}>Expense</Text><Text style={[s.prevVal, { color: colors.expense }]}>₹48,500</Text></View>
+            <View style={s.prevStat}><Text style={s.prevLabel}>Net</Text><Text style={[s.prevVal, { color: colors.income }]}>₹1,07,700</Text></View>
+          </Row>
+        </View>
+      );
+    case 'dash-workers':
+      return (
+        <View style={s.prevBox}>
+          <Row>
+            <View>
+              <Text style={{ fontWeight: '700', fontSize: 13, color: colors.text }}>Workers today</Text>
+              <Text style={s.prevSub}>3 working of 4 active · labor ₹18,500</Text>
+            </View>
+            <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 12 }}>Open ›</Text>
+          </Row>
+        </View>
+      );
+    case 'dash-charts':
+      return (
+        <View style={s.prevBox}>
+          <Text style={{ fontWeight: '700', fontSize: 12, color: colors.text, marginBottom: 6 }}>Last 6 months  🟩 income  🟥 expense</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-end', height: 42, gap: 10, justifyContent: 'space-around' }}>
+            {[[24, 16], [34, 20], [18, 22], [40, 18], [30, 14]].map(([a, b], i) => (
+              <View key={i} style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 2 }}>
+                <View style={{ width: 8, height: a, backgroundColor: colors.income, borderRadius: 2 }} />
+                <View style={{ width: 8, height: b, backgroundColor: colors.expense, borderRadius: 2 }} />
+              </View>
+            ))}
+          </View>
+        </View>
+      );
+    case 'farm-card':
+      return (
+        <View style={s.prevBox}>
+          <Text style={{ fontWeight: '800', fontSize: 14, color: colors.text }}>Green Valley Estate</Text>
+          <Text style={s.prevSub}>Madikeri, Kodagu · 12.5 acres</Text>
+          <View style={[s.prevBtnOutline, { marginTop: 6, alignSelf: 'flex-start' }]}><Text style={s.prevBtnOutlineTxt}>Manage farms</Text></View>
+        </View>
+      );
+    case 'farm-add-crop':
+      return (
+        <View style={s.prevBox}>
+          <Row>
+            <Text style={{ fontWeight: '700', fontSize: 13, color: colors.text }}>Crops</Text>
+            <View style={s.prevBtn}><Text style={s.prevBtnTxt}>+ Add crop</Text></View>
+          </Row>
+        </View>
+      );
+    case 'farm-crop-card':
+      return (
+        <View style={s.prevBox}>
+          <Row>
+            <View>
+              <Text style={{ fontWeight: '700', fontSize: 13, color: colors.text }}>Arabica Coffee · S795</Text>
+              <Text style={s.prevSub}>Planted 01-06-2026 · 8 acres</Text>
+            </View>
+            <Badge text="perennial" tone="warn" />
+          </Row>
+          <Row style={{ gap: 6, marginTop: 8 }}>
+            <View style={s.prevBtn}><Text style={s.prevBtnTxt}>+ Harvest</Text></View>
+            <View style={s.prevBtnOutline}><Text style={s.prevBtnOutlineTxt}>Segregate</Text></View>
+            <View style={s.prevBtnOutline}><Text style={s.prevBtnOutlineTxt}>Sell</Text></View>
+          </Row>
+        </View>
+      );
+    case 'workers-stats':
+      return (
+        <View style={s.prevBox}>
+          <Row style={{ gap: 6 }}>
+            <View style={s.prevStat}><Text style={s.prevLabel}>Active</Text><Text style={s.prevVal}>4</Text></View>
+            <View style={s.prevStat}><Text style={s.prevLabel}>Working</Text><Text style={[s.prevVal, { color: colors.primary }]}>3</Text></View>
+            <View style={s.prevStat}><Text style={s.prevLabel}>Unpaid</Text><Text style={[s.prevVal, { color: colors.expense }]}>₹4,200</Text></View>
+          </Row>
+        </View>
+      );
+    case 'workers-tabs':
+      return (
+        <View style={s.prevBox}>
+          <Row style={{ justifyContent: 'flex-start', gap: 6, flexWrap: 'wrap' }}>
+            <View style={[s.prevChip, { backgroundColor: colors.primary }]}><Text style={{ color: '#fff', fontSize: 11, fontWeight: '700' }}>Today</Text></View>
+            <View style={s.prevChip}><Text style={s.prevChipTxt}>Monthly Grid</Text></View>
+            <View style={s.prevChip}><Text style={s.prevChipTxt}>Payroll Ledger</Text></View>
+          </Row>
+        </View>
+      );
+    case 'workers-add':
+      return (
+        <View style={s.prevBox}>
+          <Row>
+            <Text style={{ fontWeight: '700', fontSize: 13, color: colors.text }}>Active workers</Text>
+            <View style={s.prevBtn}><Text style={s.prevBtnTxt}>+ Add worker</Text></View>
+          </Row>
+        </View>
+      );
+    case 'workers-card':
+      return (
+        <View style={s.prevBox}>
+          <Row>
+            <View>
+              <Text style={{ fontWeight: '700', fontSize: 13, color: colors.text }}>Ramesh K.</Text>
+              <Text style={s.prevSub}>Plucker · ₹550/day</Text>
+            </View>
+            <Text style={{ fontWeight: '800', color: colors.expense, fontSize: 13 }}>₹2,200 due</Text>
+          </Row>
+          <Row style={{ marginTop: 8, gap: 6 }}>
+            <Row style={{ gap: 4 }}>
+              <View style={[s.prevPill, { backgroundColor: colors.primary }]}><Text style={{ color: '#fff', fontWeight: '800', fontSize: 11 }}>P</Text></View>
+              <View style={s.prevPill}><Text style={{ fontWeight: '800', fontSize: 11, color: colors.text }}>H</Text></View>
+              <View style={s.prevPill}><Text style={{ fontWeight: '800', fontSize: 11, color: colors.text }}>A</Text></View>
+            </Row>
+            <View style={s.prevBtnOutline}><Text style={s.prevBtnOutlineTxt}>Tag / Pay Salary</Text></View>
+          </Row>
+        </View>
+      );
+    case 'inv-stats':
+      return (
+        <View style={s.prevBox}>
+          <Row style={{ gap: 6 }}>
+            <View style={s.prevStat}><Text style={s.prevLabel}>Items</Text><Text style={s.prevVal}>6</Text></View>
+            <View style={s.prevStat}><Text style={s.prevLabel}>Out</Text><Text style={[s.prevVal, { color: colors.warn }]}>1</Text></View>
+            <View style={s.prevStat}><Text style={s.prevLabel}>Value</Text><Text style={s.prevVal}>₹24,800</Text></View>
+          </Row>
+        </View>
+      );
+    case 'inv-add':
+      return (
+        <View style={s.prevBox}>
+          <Row>
+            <Text style={{ fontWeight: '700', fontSize: 13, color: colors.text }}>Items</Text>
+            <View style={s.prevBtn}><Text style={s.prevBtnTxt}>+ Add item</Text></View>
+          </Row>
+        </View>
+      );
+    case 'inv-card':
+      return (
+        <View style={s.prevBox}>
+          <Row>
+            <View>
+              <Text style={{ fontWeight: '700', fontSize: 13, color: colors.text }}>NPK 19-19-19</Text>
+              <Text style={s.prevSub}>Fertiliser · avg ₹75/kg</Text>
+            </View>
+            <Text style={{ fontWeight: '800', fontSize: 13, color: colors.text }}>120 kg</Text>
+          </Row>
+          <Row style={{ gap: 6, marginTop: 8 }}>
+            <View style={s.prevBtn}><Text style={s.prevBtnTxt}>Buy</Text></View>
+            <View style={s.prevBtnOutline}><Text style={s.prevBtnOutlineTxt}>Use</Text></View>
+            <View style={s.prevBtnOutline}><Text style={s.prevBtnOutlineTxt}>Sell</Text></View>
+          </Row>
+        </View>
+      );
+    case 'fin-views':
+      return (
+        <View style={s.prevBox}>
+          <Row style={{ justifyContent: 'flex-start', gap: 6, flexWrap: 'wrap' }}>
+            <View style={[s.prevChip, { backgroundColor: colors.primary }]}><Text style={{ color: '#fff', fontSize: 11, fontWeight: '700' }}>Transactions</Text></View>
+            <View style={s.prevChip}><Text style={s.prevChipTxt}>Crop P&L</Text></View>
+            <View style={s.prevChip}><Text style={s.prevChipTxt}>Labor Activities</Text></View>
+          </Row>
+        </View>
+      );
+  }
 }
 
 function SpotlightOverlay({
@@ -274,17 +459,18 @@ function SpotlightOverlay({
   const holeRight = hole ? hole.left + hole.width : 0;
   const holeBottom = hole ? hole.top + hole.height : 0;
 
-  // Position tooltip below the highlighted target if there's room, otherwise above it
   const cardWidth = Math.min(winW - 24, 380);
-  const cardLeft = Math.max(12, Math.min(winW - cardWidth - 12, hole ? hole.left + hole.width / 2 - cardWidth / 2 : (winW - cardWidth) / 2));
+  const cardLeft = Math.max(
+    12,
+    Math.min(winW - cardWidth - 12, hole ? hole.left + hole.width / 2 - cardWidth / 2 : (winW - cardWidth) / 2),
+  );
   const showBelow = hole ? winH - holeBottom >= 240 || hole.top < 220 : true;
   const tooltipTop = hole
     ? showBelow
-      ? Math.min(winH - 250, holeBottom + 14)
-      : Math.max(40, hole.top - 240)
-    : Math.max(80, (winH - 260) / 2);
+      ? Math.min(winH - 255, holeBottom + 14)
+      : Math.max(40, hole.top - 245)
+    : Math.max(70, (winH - 340) / 2);
 
-  // Pointer arrow horizontal offset inside the tooltip card, aligned to the target's center
   const targetCenterX = hole ? hole.left + hole.width / 2 : winW / 2;
   const arrowLeft = Math.max(18, Math.min(cardWidth - 34, targetCenterX - cardLeft - 8));
   const isLast = stepIdx >= guide.tourSteps.length - 1;
@@ -292,14 +478,13 @@ function SpotlightOverlay({
   return (
     <Modal visible transparent statusBarTranslucent animationType="fade" onRequestClose={onSkip}>
       <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-        {/* 4-panel dark mask punching a crystal-clear spotlight hole around the live UI element */}
+        {/* Live spotlight cutout ONLY when the true target is visible on screen */}
         {hole ? (
           <>
             <Pressable onPress={onSkip} style={[s.mask, { top: 0, left: 0, right: 0, height: hole.top }]} />
             <Pressable onPress={onSkip} style={[s.mask, { top: holeBottom, left: 0, right: 0, bottom: 0 }]} />
             <Pressable onPress={onSkip} style={[s.mask, { top: hole.top, left: 0, width: hole.left, height: hole.height }]} />
             <Pressable onPress={onSkip} style={[s.mask, { top: hole.top, left: holeRight, right: 0, height: hole.height }]} />
-            {/* Glowing emerald ring around the highlighted element */}
             <View
               pointerEvents="none"
               style={{
@@ -318,7 +503,7 @@ function SpotlightOverlay({
           <Pressable onPress={onSkip} style={[s.mask, StyleSheet.absoluteFill]} />
         )}
 
-        {/* Floating Tooltip Card with Pointer Arrow */}
+        {/* Tooltip Card — points to live element OR shows inline sample preview when element is empty */}
         <View style={[s.tooltipWrap, { left: cardLeft, top: tooltipTop, width: cardWidth }]}>
           {hole && showBelow ? <View style={[s.arrowUp, { left: arrowLeft }]} /> : null}
           <View style={s.tooltipCard}>
@@ -334,6 +519,16 @@ function SpotlightOverlay({
 
             <Text style={{ fontSize: 16, fontWeight: '800', color: colors.text, marginBottom: 4 }}>{step.title}</Text>
             <Text style={{ fontSize: 13.5, color: colors.text, lineHeight: 19 }}>{step.content}</Text>
+
+            {/* When the target isn't on screen yet (e.g. 0 farms/crops/workers), show a visual preview right here */}
+            {!hole && step.preview ? (
+              <View style={{ marginTop: 10 }}>
+                <Text style={{ fontSize: 11, fontWeight: '700', color: colors.muted, marginBottom: 4 }}>
+                  👀 {step.emptyNote ?? 'Example preview:'}
+                </Text>
+                <StepPreview kind={step.preview} />
+              </View>
+            ) : null}
 
             <View style={s.tipBox}>
               <Text style={{ fontSize: 12, color: colors.primaryDark }}>💡 {step.tip}</Text>
@@ -440,4 +635,25 @@ const s = StyleSheet.create({
     borderLeftWidth: 8, borderRightWidth: 8, borderTopWidth: 8,
     borderLeftColor: 'transparent', borderRightColor: 'transparent', borderTopColor: '#34d399',
   },
+  prevBox: {
+    backgroundColor: colors.bg, borderRadius: radius.sm, padding: 10,
+    borderWidth: 1, borderColor: colors.border, borderStyle: 'dashed',
+  },
+  prevChip: {
+    paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999,
+    backgroundColor: '#fff', borderWidth: 1, borderColor: colors.border,
+  },
+  prevChipTxt: { fontSize: 11, fontWeight: '600', color: colors.text },
+  prevStat: {
+    flex: 1, backgroundColor: '#fff', borderRadius: 6, padding: 6,
+    borderWidth: 1, borderColor: colors.border,
+  },
+  prevLabel: { fontSize: 10, color: colors.muted },
+  prevVal: { fontSize: 12, fontWeight: '800', color: colors.text, marginTop: 2 },
+  prevSub: { fontSize: 11, color: colors.muted, marginTop: 1 },
+  prevBtn: { backgroundColor: colors.primary, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6 },
+  prevBtnTxt: { color: '#fff', fontSize: 11, fontWeight: '700' },
+  prevBtnOutline: { borderWidth: 1, borderColor: colors.primary, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6, backgroundColor: '#fff' },
+  prevBtnOutlineTxt: { color: colors.primary, fontSize: 11, fontWeight: '700' },
+  prevPill: { backgroundColor: '#e8ece8', paddingHorizontal: 9, paddingVertical: 4, borderRadius: 6 },
 });

@@ -1,8 +1,28 @@
 export type GuideId = 'dashboard' | 'farm' | 'workers' | 'inventory' | 'finance' | 'more';
 
+export type PreviewKind =
+  | 'dash-range'
+  | 'dash-kpis'
+  | 'dash-workers'
+  | 'dash-charts'
+  | 'farm-card'
+  | 'farm-add-crop'
+  | 'farm-crop-card'
+  | 'workers-stats'
+  | 'workers-tabs'
+  | 'workers-add'
+  | 'workers-card'
+  | 'inv-stats'
+  | 'inv-add'
+  | 'inv-card'
+  | 'fin-filters'
+  | 'fin-kpis'
+  | 'fin-views';
+
 export interface GuideStep {
   target: string;
-  fallbackTarget?: string;
+  preview?: PreviewKind;
+  emptyNote?: string;
   category: string;
   title: string;
   content: string;
@@ -55,12 +75,13 @@ export const PAGE_GUIDES: Record<GuideId, PageGuide> = {
         target: 'header-farm-switcher',
         category: '🧭 Navigation',
         title: '1. Farm Switcher',
-        content: 'Tap here anytime to add a farm, edit farm details, or switch between multiple farms.',
+        content: 'Tap here anytime to add your first farm, edit farm details, or switch between multiple farms.',
         tip: 'Everything on the screen updates for the selected farm.',
       },
       {
         target: 'dash-range',
-        fallbackTarget: 'header-farm-switcher',
+        preview: 'dash-range',
+        emptyNote: 'Appears once you add a farm.',
         category: '🧭 Date Filter',
         title: '2. Period Selector',
         content: 'Switch between This month, 3 months, This FY (Apr–Mar), or All time to recalculate your financial KPIs.',
@@ -68,7 +89,8 @@ export const PAGE_GUIDES: Record<GuideId, PageGuide> = {
       },
       {
         target: 'dash-kpis',
-        fallbackTarget: 'header-farm-switcher',
+        preview: 'dash-kpis',
+        emptyNote: 'Appears once you add a farm.',
         category: '📈 Farm Health',
         title: '3. Income, Expense & Stock KPIs',
         content: 'Track Total Income, Total Expense (inventory purchases + worker wages), Net Profit/Loss, and current Stock Value.',
@@ -76,7 +98,8 @@ export const PAGE_GUIDES: Record<GuideId, PageGuide> = {
       },
       {
         target: 'dash-workers',
-        fallbackTarget: 'dash-kpis',
+        preview: 'dash-workers',
+        emptyNote: 'Appears once you add a farm.',
         category: '👷 Daily Workforce',
         title: '4. Workers Today Shortcut',
         content: 'Shows how many workers are working today out of your active crew, plus total labor wage cost. Tap it to open Workers.',
@@ -84,7 +107,8 @@ export const PAGE_GUIDES: Record<GuideId, PageGuide> = {
       },
       {
         target: 'dash-charts',
-        fallbackTarget: 'dash-kpis',
+        preview: 'dash-charts',
+        emptyNote: 'Scroll down or add a farm to see live 6-month charts.',
         category: '📊 Trends',
         title: '5. 6-Month Income vs Expense',
         content: 'Green bars show monthly income from crop and stock sales; red bars show monthly expenses (inventory + worker wages).',
@@ -119,7 +143,8 @@ export const PAGE_GUIDES: Record<GuideId, PageGuide> = {
     tourSteps: [
       {
         target: 'farm-card',
-        fallbackTarget: 'header-farm-switcher',
+        preview: 'farm-card',
+        emptyNote: 'Appears once you add a farm.',
         category: '📌 Farm Overview',
         title: '1. Active Farm & Manage Farms',
         content: 'Displays your selected farm’s name, location, and area. Tap "Manage farms" to add another farm or edit/archive this one.',
@@ -127,7 +152,8 @@ export const PAGE_GUIDES: Record<GuideId, PageGuide> = {
       },
       {
         target: 'farm-add-crop',
-        fallbackTarget: 'farm-card',
+        preview: 'farm-add-crop',
+        emptyNote: 'Appears once you add a farm.',
         category: '✍️ Add Entry',
         title: '2. Add a New Crop',
         content: 'Tap "+ Add crop" to enter Crop Name, Variety, Seasonal/Perennial type, Harvest Unit (kg, bags), and Planting Date (DD-MM-YYYY).',
@@ -135,7 +161,8 @@ export const PAGE_GUIDES: Record<GuideId, PageGuide> = {
       },
       {
         target: 'farm-tabs',
-        fallbackTarget: 'farm-add-crop',
+        preview: 'farm-add-crop',
+        emptyNote: 'Appears once you add a farm.',
         category: '🧭 Filter',
         title: '3. Active vs Archived Crops',
         content: 'Switch between crops currently growing on the farm and completed archived seasons.',
@@ -143,9 +170,10 @@ export const PAGE_GUIDES: Record<GuideId, PageGuide> = {
       },
       {
         target: 'farm-first-crop',
-        fallbackTarget: 'farm-add-crop',
+        preview: 'farm-crop-card',
+        emptyNote: 'No crops added yet — here is how a crop card works:',
         category: '💰 Harvest & Sell',
-        title: '4. Open a Crop for Harvest, Grades & Sales',
+        title: '4. Crop Card: Harvest, Grades & Sales',
         content: 'Tap any crop card to record Harvests, Segregate produce into grades (e.g. Grade A / B), and record Sales that flow straight into Finance.',
         tip: 'Stock per grade is computed automatically so you can never oversell.',
       },
@@ -178,7 +206,8 @@ export const PAGE_GUIDES: Record<GuideId, PageGuide> = {
     tourSteps: [
       {
         target: 'workers-stats',
-        fallbackTarget: 'header-farm-switcher',
+        preview: 'workers-stats',
+        emptyNote: 'Appears once you add a farm.',
         category: '📊 Workforce KPIs',
         title: '1. Live Workforce & Payroll Totals',
         content: 'See how many workers are active, working today, total unpaid wages due, and total cash advances outstanding.',
@@ -186,7 +215,8 @@ export const PAGE_GUIDES: Record<GuideId, PageGuide> = {
       },
       {
         target: 'workers-tabs',
-        fallbackTarget: 'workers-stats',
+        preview: 'workers-tabs',
+        emptyNote: 'Appears once you add a farm.',
         category: '🧭 Views',
         title: '2. Roll-Call, Monthly Grid & Ledger',
         content: 'Use "Today & Overview" for quick daily marking, "Monthly Grid" to view/edit any date in a month, and "Payroll Ledger" for payout history.',
@@ -194,7 +224,8 @@ export const PAGE_GUIDES: Record<GuideId, PageGuide> = {
       },
       {
         target: 'workers-add-btn',
-        fallbackTarget: 'workers-tabs',
+        preview: 'workers-add',
+        emptyNote: 'Appears once you add a farm.',
         category: '✍️ Add Worker',
         title: '3. Add a Worker',
         content: 'Tap "+ Add worker" to enter Name, Role, Phone, and Daily Wage (₹). Later wage raises use an Effective From date and never re-price settled days.',
@@ -202,7 +233,8 @@ export const PAGE_GUIDES: Record<GuideId, PageGuide> = {
       },
       {
         target: 'workers-first-card',
-        fallbackTarget: 'workers-add-btn',
+        preview: 'workers-card',
+        emptyNote: 'No workers added yet — here is how a worker card works:',
         category: '💸 Attendance & Payouts',
         title: '4. Mark P/H/A or Open for Salary Payout',
         content: 'Tap P, H, or A for today’s attendance, or "Tag / Details" to assign Crop & Activity. Tap the worker card to Pay & Settle Salary, give Advances/Bonuses, or post Adjustments.',
@@ -237,7 +269,8 @@ export const PAGE_GUIDES: Record<GuideId, PageGuide> = {
     tourSteps: [
       {
         target: 'inv-stats',
-        fallbackTarget: 'header-farm-switcher',
+        preview: 'inv-stats',
+        emptyNote: 'Appears once you add a farm.',
         category: '📦 Stock Health',
         title: '1. Stock Summary & Value',
         content: 'Track total items, how many are out of stock, and your total inventory value based on weighted-average purchase cost.',
@@ -245,7 +278,8 @@ export const PAGE_GUIDES: Record<GuideId, PageGuide> = {
       },
       {
         target: 'inv-search',
-        fallbackTarget: 'inv-stats',
+        preview: 'inv-stats',
+        emptyNote: 'Appears once you add a farm.',
         category: '🧭 Filter',
         title: '2. Search & Category Chips',
         content: 'Type to search items by name or tap a category chip (Fertiliser, Pesticides, Seeds, Fuel, etc.) to filter.',
@@ -253,7 +287,8 @@ export const PAGE_GUIDES: Record<GuideId, PageGuide> = {
       },
       {
         target: 'inv-add-btn',
-        fallbackTarget: 'inv-search',
+        preview: 'inv-add',
+        emptyNote: 'Appears once you add a farm.',
         category: '✍️ Add Item',
         title: '3. Add a Stock Item',
         content: 'Tap "+ Add item" to register any input you buy or consume (e.g. Urea, Neem Oil, Bags) with its unit (kg, litre, piece).',
@@ -261,7 +296,8 @@ export const PAGE_GUIDES: Record<GuideId, PageGuide> = {
       },
       {
         target: 'inv-first-card',
-        fallbackTarget: 'inv-add-btn',
+        preview: 'inv-card',
+        emptyNote: 'No stock items added yet — here is how an item card works:',
         category: '🛒 Buy, Use & Sell',
         title: '4. Record Buy, Use, or Sell',
         content: 'Tap an item card to Buy (adds stock + Finance expense), Use (reduces stock + tags crop/activity for P&L), or Sell (reduces stock + Finance income).',
@@ -294,7 +330,8 @@ export const PAGE_GUIDES: Record<GuideId, PageGuide> = {
     tourSteps: [
       {
         target: 'fin-filters',
-        fallbackTarget: 'header-farm-switcher',
+        preview: 'fin-filters',
+        emptyNote: 'Appears once you add a farm.',
         category: '🧭 Filters',
         title: '1. Date & Crop Filters',
         content: 'Filter by This month, 3 months, This FY, or All time — and inspect either All crops, Untagged items, or a specific crop.',
@@ -302,7 +339,8 @@ export const PAGE_GUIDES: Record<GuideId, PageGuide> = {
       },
       {
         target: 'fin-kpis',
-        fallbackTarget: 'fin-filters',
+        preview: 'fin-kpis',
+        emptyNote: 'Appears once you add a farm.',
         category: '💵 P&L Summary',
         title: '2. Income, Expenses & Labor Split',
         content: 'See Total Income, Total Expense, and Net Profit/Loss, plus an immediate breakdown of Labor Wages vs Inventory/Material costs.',
@@ -310,7 +348,8 @@ export const PAGE_GUIDES: Record<GuideId, PageGuide> = {
       },
       {
         target: 'fin-views',
-        fallbackTarget: 'fin-kpis',
+        preview: 'fin-views',
+        emptyNote: 'Appears once you add a farm.',
         category: '📊 Detailed Views',
         title: '3. Transactions, Crop P&L & Labor Activities',
         content: 'Switch between the full chronological Ledger, per-crop Profit & Margin %, and Labor Cost grouped by farm activity (Plucking, Spray, etc.).',
