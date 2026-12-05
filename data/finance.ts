@@ -84,9 +84,22 @@ function unionSql(farmId: string, range: DateRange, crop?: CropFilter) {
   push(
     `SELECT wa.id, 'LABOR_WORK', 'expense', 'Labor Wage — ' || w.name,
        ${DAY_WAGE_SQL}, wa.date,
-       CASE WHEN wa.status = 'P' THEN '1.0 day · ' ELSE '0.5 day · ' END || COALESCE(wa.activity_type, 'GENERAL'),
+       CASE
+         WHEN wa.wage_type = 'PIECE_RATE' AND wa.work_quantity IS NOT NULL
+           THEN wa.work_quantity || ' ' || COALESCE(wa.work_unit, 'units') || ' (piece-rate) · ' || COALESCE(wa.activity_type, 'GENERAL')
+         WHEN wa.wage_type = 'PIECE_RATE'
+           THEN 'Piece-rate · ' || COALESCE(wa.activity_type, 'GENERAL')
+         WHEN wa.status = 'P' THEN '1.0 day · ' || COALESCE(wa.activity_type, 'GENERAL')
+         ELSE '0.5 day · ' || COALESCE(wa.activity_type, 'GENERAL')
+       END,
        wa.crop_id, c.name, NULL,
-       CASE WHEN wa.status = 'P' THEN 1.0 ELSE 0.5 END, 'days', ${EFFECTIVE_RATE_SQL}, NULL, wa.activity_type, wa.created_at
+       CASE WHEN wa.wage_type = 'PIECE_RATE' AND wa.work_quantity IS NOT NULL THEN wa.work_quantity
+            WHEN wa.status = 'P' THEN 1.0 ELSE 0.5 END,
+       CASE WHEN wa.wage_type = 'PIECE_RATE' AND wa.work_quantity IS NOT NULL THEN COALESCE(wa.work_unit, 'units')
+            ELSE 'days' END,
+       CASE WHEN wa.wage_type = 'PIECE_RATE' AND wa.unit_rate_paise IS NOT NULL THEN wa.unit_rate_paise
+            ELSE ${EFFECTIVE_RATE_SQL} END,
+       NULL, wa.activity_type, wa.created_at
      FROM worker_attendance wa
      JOIN workers w ON w.id = wa.worker_id
      LEFT JOIN crops c ON c.id = wa.crop_id`,

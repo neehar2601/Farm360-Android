@@ -215,6 +215,48 @@ test('workers: effective-dated wage history, attendance lock, settle-and-lock pa
   assert.equal(acts.find((a) => a.activityType === 'SPRAY')?.totalLaborCost, 600);
 });
 
+test('workers: per-day piece-rate wages (qty * rate & custom_wage) flow into overview, payouts & finance', async () => {
+  const { r, farm } = await setup();
+  const crop = await r.crops.create(farm.id, { name: 'Arecanut', plantingDate: '2026-01-01' });
+  const w = await r.workers.create(farm.id, { name: 'Suresh', role: 'Dehusker', perDaySalary: 500 });
+
+  // Day 1: Daily rate (₹500)
+  await r.workers.markAttendance(farm.id, { workerId: w.id, date: '2026-11-01', status: 'P', activityType: 'GENERAL' });
+  // Day 2: Piece-rate 50 kg @ ₹12/kg = ₹600 on DEHUSKING
+  await r.workers.markAttendance(farm.id, {
+    workerId: w.id, date: '2026-11-02', status: 'P', activityType: 'DEHUSKING', cropId: crop.id,
+    wageType: 'PIECE_RATE', workQuantity: 50, workUnit: 'kg', unitRate: 12,
+  });
+  // Day 3: Piece-rate direct custom wage ₹850
+  await r.workers.markAttendance(farm.id, {
+    workerId: w.id, date: '2026-11-03', status: 'H', activityType: 'PLUCKING', cropId: crop.id,
+    wageType: 'PIECE_RATE', customWage: 850,
+  });
+  // Missing qty/rate & customWage must fail
+  await rejects(r.workers.markAttendance(farm.id, {
+    workerId: w.id, date: '2026-11-04', status: 'P', wageType: 'PIECE_RATE',
+  }), 'BAD_REQUEST');
+
+  // Overview gross = 500 + 600 + 850 = 1950
+  const ov = (await r.workers.overview(farm.id))[0];
+  assert.equal(ov.unsettledGross, 1950);
+  assert.equal(ov.unpaidCarryforwardSalary, 1950);
+
+  // Finance summary, Crop P&L & Activity breakdown reflect piece-rate
+  assert.equal((await r.finance.summary(farm.id)).laborExpense, 1950);
+  const pnl = await r.finance.cropSummary(farm.id);
+  assert.equal(pnl[0].laborCost, 1450); // 600 + 850
+  const acts = await r.workers.activityBreakdown(farm.id);
+  assert.equal(acts.find((a) => a.activityType === 'DEHUSKING')?.totalLaborCost, 600);
+  assert.equal(acts.find((a) => a.activityType === 'PLUCKING')?.totalLaborCost, 850);
+
+  // Settle payout honours piece-rate gross (1950)
+  const pay = await r.workers.processPayout(farm.id, { workerId: w.id, amount: 1500, paymentDate: '2026-11-03' });
+  assert.equal(pay.periodGross, 1950);
+  assert.equal(pay.cashPaid, 1500);
+  assert.equal(pay.carryForwardOut, 450);
+});
+
 test('dashboard aggregates KPIs, trend and low stock', async () => {
   const { r, farm } = await setup();
   const crop = await r.crops.create(farm.id, { name: 'Tea', plantingDate: '2026-01-01', expectedHarvestDate: '2026-12-30' });

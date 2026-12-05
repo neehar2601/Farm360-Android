@@ -3,6 +3,7 @@ import { ACTIVITIES, type Activity } from './inventory';
 import { AppError, newId, nowIso, requireDate, requirePositive, requireText, toPaise, toRupees, todayStr } from './util';
 
 export type AttendanceStatus = 'P' | 'H' | 'A';
+export type WageType = 'DAILY' | 'PIECE_RATE';
 export type WorkerTxType = 'ADVANCE' | 'LOAN_SETTLEMENT' | 'SALARY_ACCRUAL' | 'PAYOUT' | 'BONUS' | 'ADJUSTMENT';
 export type PaymentMode = 'CASH' | 'UPI' | 'BANK' | 'OTHER';
 
@@ -24,9 +25,11 @@ export const EFFECTIVE_RATE_SQL = `COALESCE(
 )`;
 
 /** SQLite expression: implied wage (paise) for attendance row `wa` joined with `workers w`. */
-export const DAY_WAGE_SQL = `CASE wa.status
-  WHEN 'P' THEN ${EFFECTIVE_RATE_SQL}
-  WHEN 'H' THEN CAST(ROUND(${EFFECTIVE_RATE_SQL} / 2.0) AS INTEGER)
+export const DAY_WAGE_SQL = `CASE
+  WHEN wa.status = 'A' THEN 0
+  WHEN wa.wage_type = 'PIECE_RATE' AND wa.custom_wage_paise IS NOT NULL THEN wa.custom_wage_paise
+  WHEN wa.status = 'P' THEN ${EFFECTIVE_RATE_SQL}
+  WHEN wa.status = 'H' THEN CAST(ROUND(${EFFECTIVE_RATE_SQL} / 2.0) AS INTEGER)
   ELSE 0
 END`;
 
@@ -42,6 +45,11 @@ export interface WorkerOverview extends Worker {
   todayStatus: AttendanceStatus | null;
   todayActivityType: Activity;
   todayCropId: string | null;
+  todayWageType: WageType;
+  todayWorkQuantity: number | null;
+  todayWorkUnit: string | null;
+  todayUnitRate: number | null;
+  todayCustomWage: number | null;
   totalDaysWorked: number;
   totalGrossEarned: number;
   unsettledGross: number;
@@ -64,6 +72,8 @@ export interface WageHistoryRow { id: string; perDaySalary: number; effectiveFro
 export interface AttendanceRow {
   id: string; workerId: string; workerName: string; farmId: string; cropId: string | null;
   date: string; status: AttendanceStatus; activityType: Activity;
+  wageType: WageType; workQuantity: number | null; workUnit: string | null;
+  unitRate: number | null; customWage: number | null;
 }
 
 export interface WorkerTx {
@@ -255,7 +265,11 @@ export const workersRepo = (db: Db) => ({
     const today = todayStr();
 
     const [todayAtt, attRows, txRows] = await Promise.all([
-      db.all<any>(`SELECT worker_id, status, activity_type, crop_id FROM worker_attendance WHERE farm_id = ? AND date = ?`, [farmId, today]),
+      db.all<any>(
+        `SELECT worker_id, status, activity_type, crop_id, wage_type, work_quantity, work_unit, unit_rate_paise, custom_wage_paise
+           FROM worker_attendance WHERE farm_id = ? AND date = ?`,
+        [farmId, today],
+      ),
       db.all<any>(
         `SELECT wa.worker_id, wa.date, wa.status, ${DAY_WAGE_SQL} AS wage_paise
            FROM worker_attendance wa
@@ -312,6 +326,11 @@ export const workersRepo = (db: Db) => ({
         todayStatus: (ta?.status as AttendanceStatus) ?? null,
         todayActivityType: normActivity(ta?.activity_type),
         todayCropId: ta?.crop_id ?? null,
+        todayWageType: (ta?.wage_type === 'PIECE_RATE' ? 'PIECE_RATE' : 'DAILY') as WageType,
+        todayWorkQuantity: ta?.work_quantity ?? null,
+        todayWorkUnit: ta?.work_unit ?? null,
+        todayUnitRate: ta?.unit_rate_paise != null ? toRupees(ta.unit_rate_paise) : null,
+        todayCustomWage: ta?.custom_wage_paise != null ? toRupees(ta.custom_wage_paise) : null,
         totalDaysWorked: r1(totalDays),
         totalGrossEarned: toRupees(totalGrossPaise),
         unsettledGross: toRupees(unsettledGrossPaise),
@@ -338,12 +357,21 @@ export const workersRepo = (db: Db) => ({
     return rows.map((r) => ({
       id: r.id, workerId: r.worker_id, workerName: r.worker_name, farmId: r.farm_id,
       cropId: r.crop_id ?? null, date: r.date, status: r.status, activityType: normActivity(r.activity_type),
+      wageType: (r.wage_type === 'PIECE_RATE' ? 'PIECE_RATE' : 'DAILY') as WageType,
+      workQuantity: r.work_quantity ?? null,
+      workUnit: r.work_unit ?? null,
+      unitRate: r.unit_rate_paise != null ? toRupees(r.unit_rate_paise) : null,
+      customWage: r.custom_wage_paise != null ? toRupees(r.custom_wage_paise) : null,
     }));
   },
 
   async markAttendance(
     farmId: string,
-    input: { workerId: string; date: string; status: AttendanceStatus; activityType?: string | null; cropId?: string | null },
+    input: {
+      workerId: string; date: string; status: AttendanceStatus; activityType?: string | null; cropId?: string | null;
+      wageType?: WageType; workQuantity?: number | null; workUnit?: string | null;
+      unitRate?: number | null; customWage?: number | null;
+    },
   ): Promise<void> {
     if (!['P', 'H', 'A'].includes(input.status)) throw new AppError('Status must be P, H, or A');
     const date = requireDate(input.date, 'Attendance date');
@@ -352,12 +380,53 @@ export const workersRepo = (db: Db) => ({
       throw new AppError(`Attendance is locked for dates on or before the last salary settlement (${settled})`, 'PERIOD_SETTLED');
     }
     const act = normActivity(input.activityType);
+
+    let wageType: WageType = 'DAILY';
+    let workQty: number | null = null;
+    let workUnit: string | null = null;
+    let unitRatePaise: number | null = null;
+    let customWagePaise: number | null = null;
+
+    if (input.status !== 'A' && input.wageType === 'PIECE_RATE') {
+      wageType = 'PIECE_RATE';
+      const hasQty = input.workQuantity !== undefined && input.workQuantity !== null;
+      const hasRate = input.unitRate !== undefined && input.unitRate !== null;
+      const hasCustom = input.customWage !== undefined && input.customWage !== null;
+
+      if (hasQty && hasRate) {
+        const q = Number(input.workQuantity);
+        const r = Number(input.unitRate);
+        if (!Number.isFinite(q) || q <= 0) throw new AppError('Work quantity must be greater than 0');
+        if (!Number.isFinite(r) || r < 0) throw new AppError('Unit rate must be 0 or more');
+        workQty = q;
+        workUnit = input.workUnit?.trim().slice(0, 30) || 'units';
+        unitRatePaise = toPaise(r);
+        customWagePaise = Math.round(q * unitRatePaise);
+      } else if (hasCustom) {
+        const cw = Number(input.customWage);
+        if (!Number.isFinite(cw) || cw < 0) throw new AppError('Custom wage must be 0 or more');
+        customWagePaise = toPaise(cw);
+        workUnit = input.workUnit?.trim().slice(0, 30) || null;
+      } else {
+        throw new AppError('For piece-rate wage, provide work quantity & unit rate (or a custom wage)');
+      }
+    }
+
     await db.run(
-      `INSERT INTO worker_attendance (id,worker_id,farm_id,crop_id,date,status,activity_type,created_at)
-       VALUES (?,?,?,?,?,?,?,?)
+      `INSERT INTO worker_attendance
+         (id,worker_id,farm_id,crop_id,date,status,activity_type,wage_type,work_quantity,work_unit,unit_rate_paise,custom_wage_paise,created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT (worker_id, farm_id, date)
-       DO UPDATE SET status = excluded.status, activity_type = excluded.activity_type, crop_id = excluded.crop_id`,
-      [newId(), input.workerId, farmId, input.cropId || null, date, input.status, act, nowIso()],
+       DO UPDATE SET
+         status = excluded.status,
+         activity_type = excluded.activity_type,
+         crop_id = excluded.crop_id,
+         wage_type = excluded.wage_type,
+         work_quantity = excluded.work_quantity,
+         work_unit = excluded.work_unit,
+         unit_rate_paise = excluded.unit_rate_paise,
+         custom_wage_paise = excluded.custom_wage_paise`,
+      [newId(), input.workerId, farmId, input.cropId || null, date, input.status, act, wageType, workQty, workUnit, unitRatePaise, customWagePaise, nowIso()],
     );
   },
 

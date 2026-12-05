@@ -1,16 +1,29 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
-import { ACTIVITIES, type AttendanceStatus, type WorkerOverview } from '@data';
-import { Badge, Button, Card, Chips, Empty, H, Muted, Row, Screen, Sheet, Stat, useLoad } from '@/ui';
+import { ACTIVITIES, type AttendanceStatus, type WageType, type WorkerOverview } from '@data';
+import { Badge, Button, Card, Chips, Empty, Field, H, Muted, Row, Screen, Sheet, Stat, useLoad } from '@/ui';
 import { useApp } from '@/state/AppContext';
 import { FirstTimeGuideCard, TourTarget } from '@/components/PageGuide';
 import { WorkerForm } from '@/components/WorkerForm';
 import { NeedFarm, fail } from '@/lib/ui-helpers';
-import { fmtDate, inr, today } from '@/lib/format';
+import { fmtDate, inr, num, qty, today } from '@/lib/format';
 import { colors } from '@/lib/theme';
 
 type TabView = 'overview' | 'calendar' | 'ledger' | 'archived';
+
+interface AttModalState {
+  worker: WorkerOverview;
+  date: string;
+  status: AttendanceStatus;
+  activity: string;
+  cropId: string;
+  wageType: WageType;
+  workQuantity: string;
+  workUnit: string;
+  unitRate: string;
+  customWage: string;
+}
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -34,7 +47,7 @@ export default function WorkersTab() {
   const [view, setView] = useState<TabView>('overview');
   const [month, setMonth] = useState(todayIso.slice(0, 7));
   const [adding, setAdding] = useState(false);
-  const [attModal, setAttModal] = useState<{ worker: WorkerOverview; date: string; status: AttendanceStatus; activity: string; cropId: string } | null>(null);
+  const [attModal, setAttModal] = useState<AttModalState | null>(null);
 
   const { data, reload } = useLoad(async () => {
     if (!farmId) return null;
@@ -49,7 +62,7 @@ export default function WorkersTab() {
   }, [repos, farmId, month]);
 
   const attMap = useMemo(() => {
-    const m = new Map<string, { status: AttendanceStatus; activityType: string; cropId: string | null }>();
+    const m = new Map<string, (NonNullable<typeof data>['monthAtt'])[number]>();
     for (const a of data?.monthAtt ?? []) m.set(`${a.workerId}|${a.date}`, a);
     return m;
   }, [data]);
@@ -126,6 +139,16 @@ export default function WorkersTab() {
                 </Row>
 
                 <Row style={{ marginTop: 8, gap: 6, flexWrap: 'wrap' }}>
+                  {w.todayWageType === 'PIECE_RATE' && w.todayCustomWage != null && w.todayStatus !== 'A' ? (
+                    <Badge
+                      text={
+                        w.todayWorkQuantity != null && w.todayUnitRate != null
+                          ? `Piece-rate: ${qty(w.todayWorkQuantity)} ${w.todayWorkUnit ?? 'units'} × ${inr(w.todayUnitRate)} = ${inr(w.todayCustomWage)}`
+                          : `Piece-rate: ${inr(w.todayCustomWage)}`
+                      }
+                      tone="primary"
+                    />
+                  ) : null}
                   {w.loanBalance > 0 ? <Badge text={`Advance: ${inr(w.loanBalance)}`} tone="warn" /> : null}
                   {w.carryIn > 0 ? <Badge text={`Carry-in: ${inr(w.carryIn)}`} tone="muted" /> : null}
                   {lockDate ? <Badge text={`🔒 Settled ${fmtDate(lockDate)}`} tone="primary" /> : null}
@@ -154,10 +177,18 @@ export default function WorkersTab() {
                   <Button
                     small
                     variant="outline"
-                    title={todayLocked ? '🔒 Locked' : 'Tag / Details'}
+                    title={todayLocked ? '🔒 Locked' : 'Wage / Tag'}
                     onPress={() => {
                       if (todayLocked) router.push({ pathname: '/worker/[id]', params: { id: w.id } });
-                      else setAttModal({ worker: w, date: todayIso, status: w.todayStatus ?? 'P', activity: w.todayActivityType, cropId: w.todayCropId ?? 'NONE' });
+                      else setAttModal({
+                        worker: w, date: todayIso, status: w.todayStatus ?? 'P',
+                        activity: w.todayActivityType, cropId: w.todayCropId ?? 'NONE',
+                        wageType: w.todayWageType,
+                        workQuantity: w.todayWorkQuantity != null ? String(w.todayWorkQuantity) : '',
+                        workUnit: w.todayWorkUnit ?? 'kg',
+                        unitRate: w.todayUnitRate != null ? String(w.todayUnitRate) : '',
+                        customWage: w.todayCustomWage != null && w.todayWorkQuantity == null ? String(w.todayCustomWage) : '',
+                      });
                     }}
                   />
                 </Row>
@@ -199,15 +230,22 @@ export default function WorkersTab() {
                           onPress={() => setAttModal({
                             worker: w, date: iso, status: st ?? 'P',
                             activity: rec?.activityType ?? 'GENERAL', cropId: rec?.cropId ?? 'NONE',
+                            wageType: rec?.wageType ?? 'DAILY',
+                            workQuantity: rec?.workQuantity != null ? String(rec.workQuantity) : '',
+                            workUnit: rec?.workUnit ?? 'kg',
+                            unitRate: rec?.unitRate != null ? String(rec.unitRate) : '',
+                            customWage: rec?.customWage != null && rec?.workQuantity == null ? String(rec.customWage) : '',
                           })}
                           style={{
-                            width: 40, paddingVertical: 6, borderRadius: 8, alignItems: 'center',
+                            width: 44, paddingVertical: 6, borderRadius: 8, alignItems: 'center',
                             backgroundColor: bg, borderWidth: 1, borderColor: locked ? colors.primary : colors.border,
                             opacity: future ? 0.35 : 1,
                           }}
                         >
                           <Text style={{ fontSize: 10, color: colors.muted }}>{iso.slice(8)}</Text>
-                          <Text style={{ fontWeight: '800', color: fg, marginTop: 2 }}>{st ?? '·'}{locked ? '🔒' : ''}</Text>
+                          <Text style={{ fontWeight: '800', color: fg, marginTop: 2 }}>
+                            {st ?? '·'}{rec?.wageType === 'PIECE_RATE' ? '₹' : ''}{locked ? '🔒' : ''}
+                          </Text>
                         </Pressable>
                       );
                     })}
@@ -285,15 +323,57 @@ export default function WorkersTab() {
               onChange={(s) => setAttModal({ ...attModal, status: s })}
               options={[{ value: 'P', label: 'Present (Full)' }, { value: 'H', label: 'Half Day' }, { value: 'A', label: 'Absent' }]}
             />
+            {attModal.status !== 'A' ? (
+              <Chips<WageType>
+                label="Wage mode"
+                value={attModal.wageType}
+                onChange={(wt) => setAttModal({ ...attModal, wageType: wt })}
+                options={[
+                  { value: 'DAILY', label: `Daily (${inr(attModal.worker.perDaySalary)}/day)` },
+                  { value: 'PIECE_RATE', label: 'Piece-Rate / Custom' },
+                ]}
+              />
+            ) : null}
+            {attModal.status !== 'A' && attModal.wageType === 'PIECE_RATE' ? (
+              <Card style={{ backgroundColor: colors.bg }}>
+                <Muted style={{ marginBottom: 8 }}>Enter quantity × rate (e.g. 50 kg @ ₹12/kg) OR a direct custom wage below.</Muted>
+                <Row style={{ gap: 8 }}>
+                  <View style={{ flex: 1 }}>
+                    <Field label="Quantity" value={attModal.workQuantity} onChangeText={(v) => setAttModal({ ...attModal, workQuantity: v })} keyboardType="decimal-pad" placeholder="e.g. 50" />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Field label="Unit" value={attModal.workUnit} onChangeText={(v) => setAttModal({ ...attModal, workUnit: v })} placeholder="kg, trees, bags" />
+                  </View>
+                </Row>
+                <Field label="Rate per unit (₹)" value={attModal.unitRate} onChangeText={(v) => setAttModal({ ...attModal, unitRate: v })} keyboardType="decimal-pad" placeholder="e.g. 12" />
+                {attModal.workQuantity.trim() && attModal.unitRate.trim() && Number.isFinite(num(attModal.workQuantity) * num(attModal.unitRate)) ? (
+                  <Text style={{ fontWeight: '800', color: colors.primaryDark, marginBottom: 10 }}>
+                    Calculated piece-rate wage: {inr(num(attModal.workQuantity) * num(attModal.unitRate))}
+                  </Text>
+                ) : (
+                  <Field label="Or direct custom wage (₹)" value={attModal.customWage} onChangeText={(v) => setAttModal({ ...attModal, customWage: v })} keyboardType="decimal-pad" placeholder="e.g. 750" />
+                )}
+              </Card>
+            ) : null}
             <Chips label="Activity" value={attModal.activity} onChange={(a) => setAttModal({ ...attModal, activity: a })} options={actOptions} />
             <Chips label="Crop (optional)" value={attModal.cropId} onChange={(c) => setAttModal({ ...attModal, cropId: c })} options={cropOptions} />
             <Button
               title="Save attendance"
               onPress={async () => {
                 try {
+                  const isPiece = attModal.status !== 'A' && attModal.wageType === 'PIECE_RATE';
+                  const hasQtyRate = isPiece && attModal.workQuantity.trim() !== '' && attModal.unitRate.trim() !== '';
                   await repos.workers.markAttendance(activeFarm.id, {
-                    workerId: attModal.worker.id, date: attModal.date, status: attModal.status,
-                    activityType: attModal.activity, cropId: attModal.cropId === 'NONE' ? null : attModal.cropId,
+                    workerId: attModal.worker.id,
+                    date: attModal.date,
+                    status: attModal.status,
+                    activityType: attModal.activity,
+                    cropId: attModal.cropId === 'NONE' ? null : attModal.cropId,
+                    wageType: isPiece ? 'PIECE_RATE' : 'DAILY',
+                    workQuantity: hasQtyRate ? num(attModal.workQuantity) : null,
+                    workUnit: isPiece ? (attModal.workUnit.trim() || null) : null,
+                    unitRate: hasQtyRate ? num(attModal.unitRate) : null,
+                    customWage: isPiece && !hasQtyRate && attModal.customWage.trim() !== '' ? num(attModal.customWage) : null,
                   });
                   setAttModal(null);
                   await reload();

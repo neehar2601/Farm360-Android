@@ -4,7 +4,7 @@ import {
 } from './util';
 
 export const ACTIVITIES = [
-  'PLANTING', 'FERTILISATION', 'SPRAY', 'IRRIGATION', 'MULCHING', 'PRUNING', 'PLUCKING', 'SORTING', 'GENERAL',
+  'PLANTING', 'FERTILISATION', 'SPRAY', 'IRRIGATION', 'MULCHING', 'PRUNING', 'PLUCKING', 'DEHUSKING', 'SORTING', 'GENERAL',
 ] as const;
 export type Activity = (typeof ACTIVITIES)[number];
 const normActivity = (a?: string | null): Activity | null => {

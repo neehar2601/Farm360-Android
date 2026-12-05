@@ -237,7 +237,7 @@ export const PAGE_GUIDES: Record<GuideId, PageGuide> = {
         emptyNote: 'No workers added yet — here is how a worker card works:',
         category: '💸 Attendance & Payouts',
         title: '4. Mark P/H/A or Open for Salary Payout',
-        content: 'Tap P, H, or A for today’s attendance, or "Tag / Details" to assign Crop & Activity. Tap the worker card to Pay & Settle Salary, give Advances/Bonuses, or post Adjustments.',
+        content: 'Tap P, H, or A for today’s attendance, or "Wage / Tag" to set Daily vs Piece-Rate wage (qty × rate, e.g. 50 kg @ ₹12/kg) and assign Crop & Activity. Tap the worker card to Pay & Settle Salary, give Advances/Bonuses, or post Adjustments.',
         tip: 'Unpaid balances after a partial payout automatically carry forward into the next cycle.',
       },
     ],
