@@ -1,9 +1,10 @@
 import type { Db } from '../data/db';
 import { migration001 } from './migrations/001_init';
 import { migration002 } from './migrations/002_workers';
+import { migration003 } from './migrations/003_crop_processing';
 
 /** Ordered list of migrations. Index + 1 === schema version stored in PRAGMA user_version. */
-export const MIGRATIONS: string[][] = [migration001, migration002];
+export const MIGRATIONS: string[][] = [migration001, migration002, migration003];
 
 export const DB_NAME = 'farm360.db';
 

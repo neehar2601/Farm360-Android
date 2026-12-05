@@ -41,9 +41,61 @@ test('crop harvest -> segregation -> sale keeps per-grade stock consistent', asy
   await r.crops.sell(crop.id, { grade: 'A', quantity: 25, unitPrice: 400.5, saleDate: D, buyerName: 'Mandi' });
   await rejects(r.crops.sell(crop.id, { grade: 'A', quantity: 40, unitPrice: 400, saleDate: D }), 'INSUFFICIENT_STOCK');
   const d = await r.crops.detail(crop.id);
-  assert.deepEqual(d.stock, [{ grade: 'Unsegregated', quantity: 40 }, { grade: 'A', quantity: 35 }]);
+  assert.deepEqual(d.stock, [{ grade: 'Unsegregated', unit: 'kg', quantity: 40 }, { grade: 'A', unit: 'kg', quantity: 35 }]);
   assert.equal(d.totalRevenue, 10012.5);
   await rejects(r.crops.deleteHarvest(d.harvests[0].id, crop.id), 'IN_USE');
+});
+
+test('crop processing: cross-unit dehusking, coffee drying mixed-batch segregation & bucket-locked sales', async () => {
+  const { r, farm } = await setup();
+  // 1. Coconut cross-unit dehusking (pieces -> kg)
+  const coco = await r.crops.create(farm.id, { name: 'Coconut', harvestUnit: 'pieces', plantingDate: '2026-01-01' });
+  await r.crops.addHarvest(coco.id, { quantity: 1000, unit: 'pieces', harvestDate: D });
+  await r.crops.segregate(coco.id, {
+    sourceGrade: 'Unsegregated', sourceUnit: 'pieces', date: D, notes: 'Dehusked 600 coconuts',
+    batches: [{ targetGrade: 'Dehusked', quantity: 600, outputQuantity: 250, outputUnit: 'kg' }],
+  });
+  await rejects(r.crops.segregate(coco.id, {
+    sourceGrade: 'Unsegregated', sourceUnit: 'pieces', date: D,
+    batches: [{ targetGrade: 'Dehusked', quantity: 500, outputQuantity: 200, outputUnit: 'kg' }],
+  }), 'INSUFFICIENT_STOCK');
+
+  let cd = await r.crops.detail(coco.id);
+  assert.deepEqual(cd.stock, [
+    { grade: 'Unsegregated', unit: 'pieces', quantity: 400 },
+    { grade: 'Dehusked', unit: 'kg', quantity: 250 },
+  ]);
+
+  // Bucket-locked sales: Dehusked in kg works, Dehusked in pieces fails
+  await r.crops.sell(coco.id, { grade: 'Dehusked', unit: 'kg', quantity: 150, unitPrice: 45, saleDate: D, buyerName: 'Buyer A' });
+  await rejects(r.crops.sell(coco.id, { grade: 'Dehusked', unit: 'pieces', quantity: 10, unitPrice: 20, saleDate: D }), 'INSUFFICIENT_STOCK');
+  await r.crops.sell(coco.id, { grade: 'Unsegregated', unit: 'pieces', quantity: 200, unitPrice: 20, saleDate: D, buyerName: 'Buyer B' });
+
+  cd = await r.crops.detail(coco.id);
+  assert.deepEqual(cd.stock, [
+    { grade: 'Unsegregated', unit: 'pieces', quantity: 200 },
+    { grade: 'Dehusked', unit: 'kg', quantity: 100 },
+  ]);
+  assert.equal(cd.totalRevenue, 10750);
+  assert.equal(cd.segregations[0].outputQuantity, 250);
+  assert.equal(cd.segregations[0].outputUnit, 'kg');
+  assert.equal(cd.segregations[0].notes, 'Dehusked 600 coconuts');
+
+  // 2. Coffee drying & mixed-batch single segregation (same-unit shrinkage + regular sort)
+  const coffee = await r.crops.create(farm.id, { name: 'Coffee', harvestUnit: 'kg', plantingDate: '2026-01-01' });
+  await r.crops.addHarvest(coffee.id, { quantity: 500, harvestDate: D });
+  await r.crops.segregate(coffee.id, {
+    sourceGrade: 'Unsegregated', sourceUnit: 'kg', date: D, notes: 'Sun-dried parchment + B-grade cherries',
+    batches: [
+      { targetGrade: 'Dried Parchment', quantity: 400, outputQuantity: 120, outputUnit: 'kg' },
+      { targetGrade: 'B-Grade', quantity: 100 },
+    ],
+  });
+  const cof = await r.crops.detail(coffee.id);
+  assert.deepEqual(cof.stock, [
+    { grade: 'B-Grade', unit: 'kg', quantity: 100 },
+    { grade: 'Dried Parchment', unit: 'kg', quantity: 120 },
+  ]);
 });
 
 test('inventory buy/sell/use maintains stock and weighted average cost', async () => {

@@ -132,7 +132,7 @@ export const PAGE_GUIDES: Record<GuideId, PageGuide> = {
     howToMakeEntries: [
       { text: 'Step 1: Tap "+ Add crop" to register a crop with harvest unit and planting date (DD-MM-YYYY).', tourStepIndex: 1 },
       { text: 'Step 2: Open the crop card → tap "+ Harvest" when picking produce.', tourStepIndex: 3 },
-      { text: 'Step 3: Optionally tap "Segregate" to sort into grades (Grade A, Grade B), then tap "Sell" to credit revenue to Finance.', tourStepIndex: 3 },
+      { text: 'Step 3: Tap "Segregate" to sort grades, record drying shrinkage, or dehusk/convert units (e.g. pieces → kg), then tap "Sell" from any (grade, unit) bucket.', tourStepIndex: 3 },
     ],
     components: [
       { name: '🏡 Active Farm Card', desc: 'Shows current farm location and area, with quick access to Manage Farms.', tourStepIndex: 0 },
@@ -174,8 +174,8 @@ export const PAGE_GUIDES: Record<GuideId, PageGuide> = {
         emptyNote: 'No crops added yet — here is how a crop card works:',
         category: '💰 Harvest & Sell',
         title: '4. Crop Card: Harvest, Grades & Sales',
-        content: 'Tap any crop card to record Harvests, Segregate produce into grades (e.g. Grade A / B), and record Sales that flow straight into Finance.',
-        tip: 'Stock per grade is computed automatically so you can never oversell.',
+        content: 'Tap any crop card to record Harvests, Segregate/Process (grade sorting, coffee drying shrinkage, or coconut dehusking pieces → kg), and record bucket-locked Sales into Finance.',
+        tip: 'Stock is tracked per (grade, unit) bucket so you can sell raw pieces and dehusked kg independently.',
       },
     ],
   },

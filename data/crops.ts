@@ -17,16 +17,25 @@ export interface CropInput {
   areaPlanted?: number | null; areaUnit?: AreaUnit; plantingDate: string;
   expectedHarvestDate?: string | null; notes?: string | null;
 }
-export interface GradeStock { grade: string; quantity: number }
+export interface StockBucket { grade: string; unit: string; quantity: number }
 export interface Harvest { id: string; quantity: number; unit: string; grade: string; harvestDate: string; notes: string | null }
-export interface Segregation { id: string; sourceGrade: string; targetGrade: string; quantity: number; unit: string; date: string }
+export interface Segregation {
+  id: string; sourceGrade: string; targetGrade: string; quantity: number; unit: string;
+  outputQuantity: number; outputUnit: string; date: string; notes: string | null;
+}
+export interface SegregationBatchInput {
+  targetGrade: string;
+  quantity: number;
+  outputQuantity?: number | null;
+  outputUnit?: string | null;
+}
 export interface Sale {
   id: string; grade: string; quantity: number; unit: string; unitPrice: number; totalAmount: number;
   buyerName: string | null; saleDate: string; notes: string | null;
 }
 export interface CropDetail {
   crop: Crop; harvests: Harvest[]; segregations: Segregation[]; sales: Sale[];
-  stock: GradeStock[]; totalHarvested: number; totalSold: number; totalRevenue: number;
+  stock: StockBucket[]; totalHarvested: number; totalSold: number; totalRevenue: number;
 }
 
 const mapCrop = (r: any): Crop => ({
@@ -97,75 +106,132 @@ export const cropsRepo = (db: Db) => ({
     await db.run('DELETE FROM crops WHERE id = ?', [id]);
   },
 
-  /** Stock per grade = harvested + segregated-in − segregated-out − sold. Zero rows are omitted. */
-  async stockByGrade(cropId: string): Promise<GradeStock[]> {
-    const rows = await db.all<{ grade: string; qty: number }>(
-      `SELECT grade, SUM(qty) AS qty FROM (
-         SELECT grade, quantity AS qty FROM crop_harvests WHERE crop_id = ?1
-         UNION ALL SELECT target_grade, quantity FROM crop_segregations WHERE crop_id = ?1
-         UNION ALL SELECT source_grade, -quantity FROM crop_segregations WHERE crop_id = ?1
-         UNION ALL SELECT grade, -quantity FROM crop_sales WHERE crop_id = ?1
-       ) GROUP BY grade`,
+  /** Stock per (grade, unit) bucket = harvested + segregated/processed-in − segregated/processed-out − sold. */
+  async stockByBucket(cropId: string): Promise<StockBucket[]> {
+    const rows = await db.all<{ grade: string; unit: string; qty: number }>(
+      `SELECT grade, unit, SUM(qty) AS qty FROM (
+         SELECT grade, unit, quantity AS qty FROM crop_harvests WHERE crop_id = ?1
+         UNION ALL SELECT target_grade AS grade, COALESCE(output_unit, unit) AS unit, COALESCE(output_quantity, quantity) AS qty FROM crop_segregations WHERE crop_id = ?1
+         UNION ALL SELECT source_grade AS grade, unit, -quantity AS qty FROM crop_segregations WHERE crop_id = ?1
+         UNION ALL SELECT grade, unit, -quantity AS qty FROM crop_sales WHERE crop_id = ?1
+       ) GROUP BY grade, unit`,
       [cropId],
     );
     return rows
-      .map((r) => ({ grade: r.grade, quantity: round4(r.qty) }))
+      .map((r) => ({ grade: r.grade, unit: r.unit, quantity: round4(r.qty) }))
       .filter((r) => r.quantity > 0.00005)
-      .sort((a, b) => (a.grade === UNSEGREGATED ? -1 : b.grade === UNSEGREGATED ? 1 : a.grade.localeCompare(b.grade)));
+      .sort((a, b) => {
+        if (a.grade === UNSEGREGATED && b.grade !== UNSEGREGATED) return -1;
+        if (b.grade === UNSEGREGATED && a.grade !== UNSEGREGATED) return 1;
+        return a.grade.localeCompare(b.grade) || a.unit.localeCompare(b.unit);
+      });
   },
 
   async addHarvest(
     cropId: string,
-    input: { quantity: number; grade?: string; harvestDate: string; notes?: string | null },
+    input: { quantity: number; unit?: string; grade?: string; harvestDate: string; notes?: string | null },
   ): Promise<void> {
     const crop = await this.get(cropId);
+    const unit = (input.unit || crop.harvestUnit).trim();
+    if (!unit) throw new AppError('Unit is required');
     await db.run(
       `INSERT INTO crop_harvests (id,farm_id,crop_id,quantity,unit,grade,harvest_date,notes,created_at) VALUES (?,?,?,?,?,?,?,?,?)`,
       [
-        newId(), crop.farmId, cropId, requirePositive(input.quantity, 'Quantity'), crop.harvestUnit,
+        newId(), crop.farmId, cropId, requirePositive(input.quantity, 'Quantity'), unit,
         input.grade?.trim() || UNSEGREGATED, requireDate(input.harvestDate, 'Harvest date'),
         input.notes?.trim() || null, nowIso(),
       ],
     );
   },
 
+  /**
+   * Unified grade sorting, drying/shrinkage, and cross-unit processing.
+   * Supports either a single batch ({ targetGrade, quantity, outputQuantity?, outputUnit? })
+   * or multiple batches ({ batches: [...] }) in one atomic transaction.
+   */
   async segregate(
     cropId: string,
-    input: { sourceGrade?: string; targetGrade: string; quantity: number; date: string },
+    input:
+      | {
+          sourceGrade?: string; sourceUnit?: string; date: string; notes?: string | null;
+          batches: SegregationBatchInput[];
+        }
+      | {
+          sourceGrade?: string; sourceUnit?: string; targetGrade: string; quantity: number;
+          outputQuantity?: number | null; outputUnit?: string | null; date: string; notes?: string | null;
+        },
   ): Promise<void> {
     const crop = await this.get(cropId);
-    const source = input.sourceGrade?.trim() || UNSEGREGATED;
-    const target = requireText(input.targetGrade, 'Target grade');
-    if (source === target) throw new AppError('Source and target grade must differ');
-    const qty = requirePositive(input.quantity, 'Quantity');
+    const sourceGrade = input.sourceGrade?.trim() || UNSEGREGATED;
+    const sourceUnit = (input.sourceUnit || crop.harvestUnit).trim();
+    const date = requireDate(input.date, 'Date');
+    const notes = input.notes?.trim() || null;
+
+    const rawBatches: SegregationBatchInput[] =
+      'batches' in input
+        ? input.batches
+        : [{ targetGrade: input.targetGrade, quantity: input.quantity, outputQuantity: input.outputQuantity, outputUnit: input.outputUnit }];
+
+    if (!rawBatches.length) throw new AppError('Add at least one output batch');
+
+    const normalized = rawBatches.map((b, idx) => {
+      const targetGrade = requireText(b.targetGrade, `Batch ${idx + 1} target grade`);
+      const qty = requirePositive(b.quantity, `Batch ${idx + 1} input quantity`);
+      const hasCustomOutQty = b.outputQuantity !== undefined && b.outputQuantity !== null;
+      const outQty = hasCustomOutQty ? requirePositive(b.outputQuantity, `Batch ${idx + 1} output quantity`) : qty;
+      const outUnit = b.outputUnit?.trim() || sourceUnit;
+      const isConversion = outUnit !== sourceUnit || Math.abs(outQty - qty) > 0.00005;
+      if (targetGrade === sourceGrade && outUnit === sourceUnit && !isConversion) {
+        throw new AppError(`Batch ${idx + 1}: target grade or output unit/quantity must differ from source`);
+      }
+      return {
+        targetGrade,
+        qty,
+        outQtyCol: isConversion ? outQty : null,
+        outUnitCol: outUnit !== sourceUnit ? outUnit : null,
+      };
+    });
+
+    const totalIn = round4(normalized.reduce((s, b) => s + b.qty, 0));
+
     await db.tx(async () => {
-      const avail = (await this.stockByGrade(cropId)).find((s) => s.grade === source)?.quantity ?? 0;
-      if (qty > avail + 0.00005) throw new AppError(`Only ${avail} ${crop.harvestUnit} available in "${source}"`, 'INSUFFICIENT_STOCK');
-      await db.run(
-        `INSERT INTO crop_segregations (id,farm_id,crop_id,source_grade,target_grade,quantity,unit,date,created_at) VALUES (?,?,?,?,?,?,?,?,?)`,
-        [newId(), crop.farmId, cropId, source, target, qty, crop.harvestUnit, requireDate(input.date, 'Date'), nowIso()],
-      );
+      const avail = (await this.stockByBucket(cropId)).find((s) => s.grade === sourceGrade && s.unit === sourceUnit)?.quantity ?? 0;
+      if (totalIn > avail + 0.00005) {
+        throw new AppError(`Only ${avail} ${sourceUnit} available in "${sourceGrade}"`, 'INSUFFICIENT_STOCK');
+      }
+      const ts = nowIso();
+      for (const b of normalized) {
+        await db.run(
+          `INSERT INTO crop_segregations (id,farm_id,crop_id,source_grade,target_grade,quantity,unit,output_quantity,output_unit,date,notes,created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+          [newId(), crop.farmId, cropId, sourceGrade, b.targetGrade, b.qty, sourceUnit, b.outQtyCol, b.outUnitCol, date, notes, ts],
+        );
+      }
     });
   },
 
+  /** Bucket-locked crop sale: validates stock in the exact (grade, unit) bucket. */
   async sell(
     cropId: string,
-    input: { grade?: string; quantity: number; unitPrice: number; buyerName?: string | null; saleDate: string; notes?: string | null },
+    input: { grade?: string; unit?: string; quantity: number; unitPrice: number; buyerName?: string | null; saleDate: string; notes?: string | null },
   ): Promise<void> {
     const crop = await this.get(cropId);
     const grade = input.grade?.trim() || UNSEGREGATED;
+    const unit = (input.unit || crop.harvestUnit).trim();
     const qty = requirePositive(input.quantity, 'Quantity');
     const unitPaise = toPaise(requirePositive(input.unitPrice, 'Price'));
     const totalPaise = Math.round(qty * unitPaise);
     if (totalPaise <= 0) throw new AppError('Total amount must be greater than 0');
     await db.tx(async () => {
-      const avail = (await this.stockByGrade(cropId)).find((s) => s.grade === grade)?.quantity ?? 0;
-      if (qty > avail + 0.00005) throw new AppError(`Only ${avail} ${crop.harvestUnit} available in "${grade}"`, 'INSUFFICIENT_STOCK');
+      const avail = (await this.stockByBucket(cropId)).find((s) => s.grade === grade && s.unit === unit)?.quantity ?? 0;
+      if (qty > avail + 0.00005) {
+        throw new AppError(`Only ${avail} ${unit} available in "${grade}"`, 'INSUFFICIENT_STOCK');
+      }
       await db.run(
         `INSERT INTO crop_sales (id,farm_id,crop_id,grade,quantity,unit,unit_price_paise,total_amount_paise,buyer_name,sale_date,notes,created_at)
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
         [
-          newId(), crop.farmId, cropId, grade, qty, crop.harvestUnit, unitPaise, totalPaise,
+          newId(), crop.farmId, cropId, grade, qty, unit, unitPaise, totalPaise,
           input.buyerName?.trim() || null, requireDate(input.saleDate, 'Sale date'), input.notes?.trim() || null, nowIso(),
         ],
       );
@@ -178,13 +244,21 @@ export const cropsRepo = (db: Db) => ({
       db.all<any>('SELECT * FROM crop_harvests WHERE crop_id = ? ORDER BY harvest_date DESC, created_at DESC', [cropId]),
       db.all<any>('SELECT * FROM crop_segregations WHERE crop_id = ? ORDER BY date DESC, created_at DESC', [cropId]),
       db.all<any>('SELECT * FROM crop_sales WHERE crop_id = ? ORDER BY sale_date DESC, created_at DESC', [cropId]),
-      this.stockByGrade(cropId),
+      this.stockByBucket(cropId),
     ]);
     const harvests: Harvest[] = h.map((r) => ({
       id: r.id, quantity: r.quantity, unit: r.unit, grade: r.grade, harvestDate: r.harvest_date, notes: r.notes,
     }));
     const segregations: Segregation[] = sg.map((r) => ({
-      id: r.id, sourceGrade: r.source_grade, targetGrade: r.target_grade, quantity: r.quantity, unit: r.unit, date: r.date,
+      id: r.id,
+      sourceGrade: r.source_grade,
+      targetGrade: r.target_grade,
+      quantity: r.quantity,
+      unit: r.unit,
+      outputQuantity: r.output_quantity ?? r.quantity,
+      outputUnit: r.output_unit ?? r.unit,
+      date: r.date,
+      notes: r.notes ?? null,
     }));
     const sales: Sale[] = sl.map((r) => ({
       id: r.id, grade: r.grade, quantity: r.quantity, unit: r.unit, unitPrice: toRupees(r.unit_price_paise),
@@ -199,22 +273,23 @@ export const cropsRepo = (db: Db) => ({
   },
 
   async deleteSale(saleId: string) { await db.run('DELETE FROM crop_sales WHERE id = ?', [saleId]); },
+
   async deleteHarvest(harvestId: string, cropId: string) {
     await db.tx(async () => {
       const h = await db.get<any>('SELECT * FROM crop_harvests WHERE id = ?', [harvestId]);
       if (!h) throw new AppError('Harvest not found', 'NOT_FOUND');
       await db.run('DELETE FROM crop_harvests WHERE id = ?', [harvestId]);
-      // Deleting a harvest must not leave negative stock for any grade.
-      const neg = await db.all<{ grade: string; qty: number }>(
-        `SELECT grade, SUM(qty) AS qty FROM (
-           SELECT grade, quantity AS qty FROM crop_harvests WHERE crop_id = ?1
-           UNION ALL SELECT target_grade, quantity FROM crop_segregations WHERE crop_id = ?1
-           UNION ALL SELECT source_grade, -quantity FROM crop_segregations WHERE crop_id = ?1
-           UNION ALL SELECT grade, -quantity FROM crop_sales WHERE crop_id = ?1
-         ) GROUP BY grade HAVING SUM(qty) < -0.00005`,
+      // Deleting a harvest must not leave negative stock for any (grade, unit) bucket.
+      const neg = await db.all<{ grade: string; unit: string; qty: number }>(
+        `SELECT grade, unit, SUM(qty) AS qty FROM (
+           SELECT grade, unit, quantity AS qty FROM crop_harvests WHERE crop_id = ?1
+           UNION ALL SELECT target_grade AS grade, COALESCE(output_unit, unit) AS unit, COALESCE(output_quantity, quantity) AS qty FROM crop_segregations WHERE crop_id = ?1
+           UNION ALL SELECT source_grade AS grade, unit, -quantity AS qty FROM crop_segregations WHERE crop_id = ?1
+           UNION ALL SELECT grade, unit, -quantity AS qty FROM crop_sales WHERE crop_id = ?1
+         ) GROUP BY grade, unit HAVING SUM(qty) < -0.00005`,
         [cropId],
       );
-      if (neg.length) throw new AppError('This harvest is already segregated or sold; remove those entries first', 'IN_USE');
+      if (neg.length) throw new AppError('This harvest is already segregated, processed, or sold; remove those entries first', 'IN_USE');
     });
   },
 });

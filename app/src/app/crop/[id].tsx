@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
-import { UNSEGREGATED } from '@data';
+import { UNSEGREGATED, type SegregationBatchInput, type StockBucket } from '@data';
 import { Badge, Button, Card, Chips, Field, H, Muted, Row, Screen, Sheet, Stat, useLoad } from '@/ui';
 import { useApp } from '@/state/AppContext';
 import { CropForm } from '@/components/CropForm';
@@ -10,6 +10,7 @@ import { dmyToIso, fmtDate, inr, num, qty, todayDMY } from '@/lib/format';
 import { colors } from '@/lib/theme';
 
 type Mode = null | 'harvest' | 'segregate' | 'sell' | 'edit';
+const bucketKey = (b: { grade: string; unit: string }) => `${b.grade}\0${b.unit}`;
 
 export default function CropDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -49,12 +50,12 @@ export default function CropDetail() {
         <View style={{ flex: 1 }}><Button title="Sell" variant="outline" onPress={() => setMode('sell')} disabled={d.stock.length === 0} /></View>
       </Row>
 
-      <H>Stock by grade</H>
+      <H>Stock by grade & unit</H>
       <Card>
         {d.stock.length === 0 ? <Muted>No stock. Record a harvest first.</Muted> : d.stock.map((s) => (
-          <Row key={s.grade} style={{ paddingVertical: 5 }}>
+          <Row key={bucketKey(s)} style={{ paddingVertical: 5 }}>
             <Text style={{ color: colors.text }}>{s.grade}</Text>
-            <Text style={{ fontWeight: '700' }}>{qty(s.quantity)} {crop.harvestUnit}</Text>
+            <Text style={{ fontWeight: '700' }}>{qty(s.quantity)} {s.unit}</Text>
           </Row>
         ))}
       </Card>
@@ -64,7 +65,7 @@ export default function CropDetail() {
         {d.sales.length === 0 ? <Muted>No sales yet.</Muted> : d.sales.map((x) => (
           <Row key={x.id} style={{ paddingVertical: 6 }}>
             <View style={{ flex: 1 }}>
-              <Text style={{ color: colors.text }}>{qty(x.quantity)} {x.unit} · {x.grade} @ {inr(x.unitPrice)}</Text>
+              <Text style={{ color: colors.text }}>{qty(x.quantity)} {x.unit} · {x.grade} @ {inr(x.unitPrice)}/{x.unit}</Text>
               <Muted>{fmtDate(x.saleDate)}{x.buyerName ? ` · ${x.buyerName}` : ''}</Muted>
             </View>
             <Text style={{ fontWeight: '700', color: colors.income }}>{inr(x.totalAmount)}</Text>
@@ -92,14 +93,24 @@ export default function CropDetail() {
 
       {d.segregations.length > 0 ? (
         <>
-          <H>Segregations</H>
+          <H>Segregations & processing</H>
           <Card>
-            {d.segregations.map((x) => (
-              <Row key={x.id} style={{ paddingVertical: 5 }}>
-                <Text style={{ color: colors.text }}>{qty(x.quantity)} {x.unit}: {x.sourceGrade} → {x.targetGrade}</Text>
-                <Muted>{fmtDate(x.date)}</Muted>
-              </Row>
-            ))}
+            {d.segregations.map((x, i) => {
+              const converted = x.outputUnit !== x.unit || Math.abs(x.outputQuantity - x.quantity) > 0.00005;
+              return (
+                <View key={x.id} style={{ paddingVertical: 6, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border }}>
+                  <Row>
+                    <Text style={{ color: colors.text, flex: 1, paddingRight: 8 }}>
+                      {converted
+                        ? `${qty(x.quantity)} ${x.unit} (${x.sourceGrade}) → ${qty(x.outputQuantity)} ${x.outputUnit} (${x.targetGrade})`
+                        : `${qty(x.quantity)} ${x.unit}: ${x.sourceGrade} → ${x.targetGrade}`}
+                    </Text>
+                    <Muted>{fmtDate(x.date)}</Muted>
+                  </Row>
+                  {x.notes ? <Muted>{x.notes}</Muted> : null}
+                </View>
+              );
+            })}
           </Card>
         </>
       ) : null}
@@ -111,13 +122,13 @@ export default function CropDetail() {
       </View>
 
       <Sheet visible={mode === 'harvest'} title="Record harvest" onClose={() => setMode(null)}>
-        <HarvestForm unit={crop.harvestUnit} onSubmit={async (v) => { await repos.crops.addHarvest(crop.id, v); await done(); }} />
+        <HarvestForm defaultUnit={crop.harvestUnit} onSubmit={async (v) => { await repos.crops.addHarvest(crop.id, v); await done(); }} />
       </Sheet>
-      <Sheet visible={mode === 'segregate'} title="Segregate by grade" onClose={() => setMode(null)}>
-        <SegregateForm grades={d.stock} unit={crop.harvestUnit} onSubmit={async (v) => { await repos.crops.segregate(crop.id, v); await done(); }} />
+      <Sheet visible={mode === 'segregate'} title="Segregate / Process" onClose={() => setMode(null)}>
+        <SegregateForm buckets={d.stock} onSubmit={async (v) => { await repos.crops.segregate(crop.id, v); await done(); }} />
       </Sheet>
       <Sheet visible={mode === 'sell'} title="Sell crop" onClose={() => setMode(null)}>
-        <SellForm grades={d.stock} unit={crop.harvestUnit} onSubmit={async (v) => { await repos.crops.sell(crop.id, v); await done(); }} />
+        <SellForm buckets={d.stock} onSubmit={async (v) => { await repos.crops.sell(crop.id, v); await done(); }} />
       </Sheet>
       <Sheet visible={mode === 'edit'} title="Edit crop" onClose={() => setMode(null)}>
         <CropForm initial={crop} submitLabel="Save changes" onSubmit={async (v) => { await repos.crops.update(crop.id, { ...v, expectedHarvestDate: v.expectedHarvestDate || null }); await done(); }} />
@@ -131,12 +142,14 @@ function useSubmit(fn: () => Promise<void>) {
   return { busy, go: async () => { setBusy(true); try { await fn(); } catch (e) { fail(e); } finally { setBusy(false); } } };
 }
 
-function HarvestForm({ unit, onSubmit }: { unit: string; onSubmit: (v: { quantity: number; harvestDate: string; notes: string }) => Promise<void> }) {
-  const [q, setQ] = useState(''); const [date, setDate] = useState(todayDMY()); const [notes, setNotes] = useState('');
-  const { busy, go } = useSubmit(() => onSubmit({ quantity: num(q), harvestDate: dmyToIso(date, 'Harvest date'), notes }));
+function HarvestForm({ defaultUnit, onSubmit }: { defaultUnit: string; onSubmit: (v: { quantity: number; unit: string; harvestDate: string; notes: string }) => Promise<void> }) {
+  const [q, setQ] = useState(''); const [unit, setUnit] = useState(defaultUnit);
+  const [date, setDate] = useState(todayDMY()); const [notes, setNotes] = useState('');
+  const { busy, go } = useSubmit(() => onSubmit({ quantity: num(q), unit, harvestDate: dmyToIso(date, 'Harvest date'), notes }));
   return (
     <>
-      <Field label={`Quantity (${unit}) *`} value={q} onChangeText={setQ} keyboardType="decimal-pad" />
+      <Field label={`Quantity (${unit || defaultUnit}) *`} value={q} onChangeText={setQ} keyboardType="decimal-pad" />
+      <Field label="Unit *" value={unit} onChangeText={setUnit} placeholder="kg, pieces, bags…" />
       <Field label="Harvest date (DD-MM-YYYY) *" value={date} onChangeText={setDate} placeholder="DD-MM-YYYY" />
       <Field label="Notes" value={notes} onChangeText={setNotes} multiline />
       <Button title="Save harvest" loading={busy} onPress={go} />
@@ -144,34 +157,106 @@ function HarvestForm({ unit, onSubmit }: { unit: string; onSubmit: (v: { quantit
   );
 }
 
-function SegregateForm({ grades, unit, onSubmit }: { grades: { grade: string; quantity: number }[]; unit: string; onSubmit: (v: { sourceGrade: string; targetGrade: string; quantity: number; date: string }) => Promise<void> }) {
-  const [source, setSource] = useState(grades[0]?.grade ?? UNSEGREGATED);
-  const [target, setTarget] = useState(''); const [q, setQ] = useState(''); const [date, setDate] = useState(todayDMY());
-  const { busy, go } = useSubmit(() => onSubmit({ sourceGrade: source, targetGrade: target, quantity: num(q), date: dmyToIso(date, 'Date') }));
-  const avail = grades.find((g) => g.grade === source)?.quantity ?? 0;
+interface BatchDraft { targetGrade: string; quantity: string; outputQuantity: string; outputUnit: string }
+
+/**
+ * Unified Segregate / Process form: handles same-unit grade sorting,
+ * same-unit drying/shrinkage (e.g. 400 kg -> 120 kg Dried Parchment),
+ * and cross-unit conversion (e.g. 600 pieces -> 250 kg Dehusked) in one call.
+ */
+function SegregateForm({ buckets, onSubmit }: {
+  buckets: StockBucket[];
+  onSubmit: (v: { sourceGrade: string; sourceUnit: string; date: string; notes: string; batches: SegregationBatchInput[] }) => Promise<void>;
+}) {
+  const [srcKey, setSrcKey] = useState(buckets[0] ? bucketKey(buckets[0]) : `${UNSEGREGATED}\0kg`);
+  const src = buckets.find((b) => bucketKey(b) === srcKey) ?? buckets[0];
+  const [date, setDate] = useState(todayDMY());
+  const [notes, setNotes] = useState('');
+  const [batches, setBatches] = useState<BatchDraft[]>([{ targetGrade: '', quantity: '', outputQuantity: '', outputUnit: '' }]);
+
+  const updateBatch = (idx: number, patch: Partial<BatchDraft>) =>
+    setBatches((prev) => prev.map((b, i) => (i === idx ? { ...b, ...patch } : b)));
+
+  const { busy, go } = useSubmit(async () => {
+    if (!src) throw new Error('No source stock available');
+    const parsed: SegregationBatchInput[] = batches.map((b) => ({
+      targetGrade: b.targetGrade,
+      quantity: num(b.quantity),
+      outputQuantity: b.outputQuantity.trim() ? num(b.outputQuantity) : null,
+      outputUnit: b.outputUnit.trim() || null,
+    }));
+    await onSubmit({ sourceGrade: src.grade, sourceUnit: src.unit, date: dmyToIso(date, 'Date'), notes, batches: parsed });
+  });
+
   return (
     <>
-      <Chips label="Move from grade" value={source} onChange={setSource} options={grades.map((g) => ({ value: g.grade, label: `${g.grade} (${qty(g.quantity)})` }))} />
-      <Field label="To grade *" value={target} onChangeText={setTarget} placeholder="e.g. A, B, Grade 1" />
-      <Field label={`Quantity (${unit}) — max ${qty(avail)}`} value={q} onChangeText={setQ} keyboardType="decimal-pad" />
+      <Muted style={{ marginBottom: 10 }}>
+        Use this for grade sorting, drying/shrinkage (enter lower output qty), or dehusking/conversion (enter new output qty & unit).
+      </Muted>
+      <Chips
+        label="Source stock bucket"
+        value={srcKey}
+        onChange={setSrcKey}
+        options={buckets.map((b) => ({ value: bucketKey(b), label: `${b.grade} (${qty(b.quantity)} ${b.unit})` }))}
+      />
+
+      {batches.map((b, idx) => (
+        <Card key={idx} style={{ backgroundColor: colors.bg }}>
+          <Row style={{ marginBottom: 6 }}>
+            <Text style={{ fontWeight: '700', color: colors.text }}>Output batch #{idx + 1}</Text>
+            {batches.length > 1 ? (
+              <Pressable onPress={() => setBatches((prev) => prev.filter((_, i) => i !== idx))}>
+                <Text style={{ color: colors.danger, fontSize: 12, fontWeight: '700' }}>Remove</Text>
+              </Pressable>
+            ) : null}
+          </Row>
+          <Field label="Target grade / processed form *" value={b.targetGrade} onChangeText={(v) => updateBatch(idx, { targetGrade: v })} placeholder="e.g. Grade A, Dehusked, Dried Parchment" />
+          <Field label={`Input quantity (${src?.unit ?? ''}) — max ${qty(src?.quantity)}`} value={b.quantity} onChangeText={(v) => updateBatch(idx, { quantity: v })} keyboardType="decimal-pad" />
+          <Row style={{ gap: 8 }}>
+            <View style={{ flex: 1 }}>
+              <Field label="Output qty (if dried/converted)" value={b.outputQuantity} onChangeText={(v) => updateBatch(idx, { outputQuantity: v })} keyboardType="decimal-pad" placeholder="Same as input" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Field label="Output unit (if changed)" value={b.outputUnit} onChangeText={(v) => updateBatch(idx, { outputUnit: v })} placeholder={src?.unit ?? 'Same'} />
+            </View>
+          </Row>
+        </Card>
+      ))}
+
+      <View style={{ marginBottom: 12 }}>
+        <Button small variant="outline" title="+ Add another output batch" onPress={() => setBatches((prev) => [...prev, { targetGrade: '', quantity: '', outputQuantity: '', outputUnit: '' }])} />
+      </View>
+
       <Field label="Date (DD-MM-YYYY) *" value={date} onChangeText={setDate} placeholder="DD-MM-YYYY" />
-      <Button title="Save segregation" loading={busy} onPress={go} />
+      <Field label="Notes (optional)" value={notes} onChangeText={setNotes} placeholder="e.g. Dehusked 600 coconuts, Sun-dried batch" />
+      <Button title="Save segregation / processing" loading={busy} onPress={go} />
     </>
   );
 }
 
-function SellForm({ grades, unit, onSubmit }: { grades: { grade: string; quantity: number }[]; unit: string; onSubmit: (v: { grade: string; quantity: number; unitPrice: number; buyerName: string; saleDate: string; notes: string }) => Promise<void> }) {
-  const [grade, setGrade] = useState(grades[0]?.grade ?? UNSEGREGATED);
+function SellForm({ buckets, onSubmit }: {
+  buckets: StockBucket[];
+  onSubmit: (v: { grade: string; unit: string; quantity: number; unitPrice: number; buyerName: string; saleDate: string; notes: string }) => Promise<void>;
+}) {
+  const [selKey, setSelKey] = useState(buckets[0] ? bucketKey(buckets[0]) : `${UNSEGREGATED}\0kg`);
+  const sel = buckets.find((b) => bucketKey(b) === selKey) ?? buckets[0];
   const [q, setQ] = useState(''); const [price, setPrice] = useState(''); const [buyer, setBuyer] = useState('');
   const [date, setDate] = useState(todayDMY()); const [notes, setNotes] = useState('');
-  const { busy, go } = useSubmit(() => onSubmit({ grade, quantity: num(q), unitPrice: num(price), buyerName: buyer, saleDate: dmyToIso(date, 'Sale date'), notes }));
-  const avail = grades.find((g) => g.grade === grade)?.quantity ?? 0;
+  const { busy, go } = useSubmit(async () => {
+    if (!sel) throw new Error('No stock bucket available');
+    await onSubmit({ grade: sel.grade, unit: sel.unit, quantity: num(q), unitPrice: num(price), buyerName: buyer, saleDate: dmyToIso(date, 'Sale date'), notes });
+  });
   const total = num(q) * num(price);
   return (
     <>
-      <Chips label="Grade" value={grade} onChange={setGrade} options={grades.map((g) => ({ value: g.grade, label: `${g.grade} (${qty(g.quantity)})` }))} />
-      <Field label={`Quantity (${unit}) — max ${qty(avail)}`} value={q} onChangeText={setQ} keyboardType="decimal-pad" />
-      <Field label={`Price per ${unit} (₹) *`} value={price} onChangeText={setPrice} keyboardType="decimal-pad" />
+      <Chips
+        label="Stock bucket (unit locked to bucket)"
+        value={selKey}
+        onChange={setSelKey}
+        options={buckets.map((b) => ({ value: bucketKey(b), label: `${b.grade} (${qty(b.quantity)} ${b.unit})` }))}
+      />
+      <Field label={`Quantity (${sel?.unit ?? ''}) — max ${qty(sel?.quantity)}`} value={q} onChangeText={setQ} keyboardType="decimal-pad" />
+      <Field label={`Price per ${sel?.unit ?? 'unit'} (₹) *`} value={price} onChangeText={setPrice} keyboardType="decimal-pad" />
       {Number.isFinite(total) && total > 0 ? <Text style={{ marginBottom: 12, fontWeight: '700', color: colors.income }}>Total: {inr(total)}</Text> : null}
       <Field label="Buyer" value={buyer} onChangeText={setBuyer} />
       <Field label="Sale date (DD-MM-YYYY) *" value={date} onChangeText={setDate} placeholder="DD-MM-YYYY" />
