@@ -3,6 +3,7 @@ import { Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { BarChart, Card, Chips, Empty, H, Muted, Row, Screen, Stat, useLoad } from '@/ui';
 import { useApp } from '@/state/AppContext';
+import { FirstTimeGuideCard } from '@/components/PageGuide';
 import { NeedFarm } from '@/lib/ui-helpers';
 import { RANGE_LABELS, fmtDate, inr, qty, rangeFor, type RangeKey } from '@/lib/format';
 import { colors } from '@/lib/theme';
@@ -24,6 +25,7 @@ export default function Dashboard() {
   const net = d.kpi.netProfit;
   return (
     <Screen>
+      <FirstTimeGuideCard page="dashboard" />
       <Chips<RangeKey> options={(Object.keys(RANGE_LABELS) as RangeKey[]).map((k) => ({ value: k, label: RANGE_LABELS[k] }))} value={range} onChange={setRange} />
 
       <Row style={{ gap: 8, marginBottom: 12 }}>

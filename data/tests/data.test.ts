@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { freshDb } from './nodeDb';
-import { createRepos, AppError, lastMonths } from '../index';
+import { createRepos, AppError, lastMonths, seedDemoFarm } from '../index';
 
 const D = '2026-11-10';
 
@@ -183,4 +183,21 @@ test('dashboard aggregates KPIs, trend and low stock', async () => {
   assert.equal(d.inventoryValue, 500);
   assert.equal(d.activeCrops[0].totalHarvested, 20);
   assert.equal(lastMonths(3, new Date(2026, 0, 15)).map((m) => m.key).join(), '2025-11,2025-12,2026-01');
+});
+
+test('seedDemoFarm populates realistic farm, crops, inventory, workers and finance data', async () => {
+  const db = await freshDb();
+  const r = createRepos(db);
+  const demo = await seedDemoFarm(r);
+  assert.equal(demo.name, 'Demo Plantation (Sample)');
+  const dash = await r.dashboard.load(demo.id);
+  assert.ok(dash.kpi.totalIncome > 0);
+  assert.ok(dash.kpi.laborExpense > 0);
+  assert.equal(dash.counts.activeCrops, 2);
+  assert.equal(dash.workers.totalActive, 3);
+  assert.equal(dash.workers.workingToday, 2);
+  assert.equal(dash.counts.outOfStock, 1);
+  // Idempotent on second call
+  const again = await seedDemoFarm(r);
+  assert.equal(again.id, demo.id);
 });

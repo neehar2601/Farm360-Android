@@ -3,6 +3,7 @@ import { Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Badge, Card, Chips, Empty, H, Muted, Row, Screen, Stat, useLoad } from '@/ui';
 import { useApp } from '@/state/AppContext';
+import { FirstTimeGuideCard } from '@/components/PageGuide';
 import { NeedFarm } from '@/lib/ui-helpers';
 import { RANGE_LABELS, fmtDate, inr, qty, rangeFor, type RangeKey } from '@/lib/format';
 import { colors } from '@/lib/theme';
@@ -33,6 +34,7 @@ export default function FinanceTab() {
 
   return (
     <Screen>
+      <FirstTimeGuideCard page="finance" />
       <Chips<RangeKey> options={(Object.keys(RANGE_LABELS) as RangeKey[]).map((k) => ({ value: k, label: RANGE_LABELS[k] }))} value={range} onChange={setRange} />
       <Chips value={crop} onChange={setCrop} options={[{ value: 'ALL', label: 'All crops' }, { value: 'UNTAGGED', label: 'Untagged' }, ...(data?.crops ?? []).map((c) => ({ value: c.id, label: c.name }))]} />
 

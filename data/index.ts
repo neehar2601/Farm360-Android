@@ -14,6 +14,7 @@ export * from './inventory';
 export * from './finance';
 export * from './dashboard';
 export * from './workers';
+export * from './demoSeed';
 
 /** One entry point exposing every repository bound to a database. */
 export function createRepos(db: Db) {

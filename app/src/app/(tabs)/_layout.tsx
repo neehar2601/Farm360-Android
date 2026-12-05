@@ -4,12 +4,18 @@ import { Pressable, Text } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { colors } from '@/lib/theme';
 import { useApp } from '@/state/AppContext';
+import { GuideHeaderButton } from '@/components/PageGuide';
+import type { GuideId } from '@/lib/guides';
 
 type Icon = React.ComponentProps<typeof MaterialCommunityIcons>['name'];
-const tab = (name: string, title: string, icon: Icon) => (
+const tab = (name: string, title: string, icon: Icon, guide: GuideId) => (
   <Tabs.Screen
     name={name}
-    options={{ title, tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name={icon} color={color as string} size={size} /> }}
+    options={{
+      title,
+      headerLeft: () => <GuideHeaderButton page={guide} />,
+      tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name={icon} color={color as string} size={size} />,
+    }}
   />
 );
 
@@ -27,12 +33,12 @@ export default function TabsLayout() {
         ),
       }}
     >
-      {tab('index', 'Home', 'view-dashboard')}
-      {tab('farm', 'Farm', 'sprout')}
-      {tab('workers', 'Workers', 'account-hard-hat')}
-      {tab('inventory', 'Stock', 'warehouse')}
-      {tab('finance', 'Finance', 'cash-multiple')}
-      {tab('more', 'More', 'dots-horizontal')}
+      {tab('index', 'Home', 'view-dashboard', 'dashboard')}
+      {tab('farm', 'Farm', 'sprout', 'farm')}
+      {tab('workers', 'Workers', 'account-hard-hat', 'workers')}
+      {tab('inventory', 'Stock', 'warehouse', 'inventory')}
+      {tab('finance', 'Finance', 'cash-multiple', 'finance')}
+      {tab('more', 'More', 'dots-horizontal', 'more')}
     </Tabs>
   );
 }

@@ -3,6 +3,7 @@ import { Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Badge, Button, Card, Chips, Empty, Field, H, Muted, Row, Screen, Sheet, Stat, useLoad } from '@/ui';
 import { useApp } from '@/state/AppContext';
+import { FirstTimeGuideCard } from '@/components/PageGuide';
 import { NeedFarm } from '@/lib/ui-helpers';
 import { ItemForm } from '@/components/ItemForm';
 import { inr, qty } from '@/lib/format';
@@ -29,6 +30,7 @@ export default function InventoryTab() {
 
   return (
     <Screen>
+      <FirstTimeGuideCard page="inventory" />
       <Row style={{ gap: 8, marginBottom: 12 }}>
         <Stat label="Items" value={String(data?.items.length ?? 0)} />
         <Stat label="Out of stock" value={String((data?.items ?? []).filter((i) => i.currentQuantity === 0).length)} color={colors.warn} />

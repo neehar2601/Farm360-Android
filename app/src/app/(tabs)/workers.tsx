@@ -4,6 +4,7 @@ import { router } from 'expo-router';
 import { ACTIVITIES, type AttendanceStatus, type WorkerOverview } from '@data';
 import { Badge, Button, Card, Chips, Empty, H, Muted, Row, Screen, Sheet, Stat, useLoad } from '@/ui';
 import { useApp } from '@/state/AppContext';
+import { FirstTimeGuideCard } from '@/components/PageGuide';
 import { WorkerForm } from '@/components/WorkerForm';
 import { NeedFarm, fail } from '@/lib/ui-helpers';
 import { fmtDate, inr, today } from '@/lib/format';
@@ -76,6 +77,7 @@ export default function WorkersTab() {
 
   return (
     <Screen>
+      <FirstTimeGuideCard page="workers" />
       <Row style={{ gap: 8, marginBottom: 10 }}>
         <Stat label="Active" value={String(workers.length)} />
         <Stat label="Working today" value={String(workingToday)} color={colors.primary} />

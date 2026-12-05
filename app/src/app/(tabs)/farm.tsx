@@ -3,6 +3,7 @@ import { Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Badge, Button, Card, Chips, Empty, H, Muted, Row, Screen, Sheet, useLoad } from '@/ui';
 import { useApp } from '@/state/AppContext';
+import { FirstTimeGuideCard } from '@/components/PageGuide';
 import { NeedFarm } from '@/lib/ui-helpers';
 import { CropForm } from '@/components/CropForm';
 import { fmtDate } from '@/lib/format';
@@ -18,6 +19,7 @@ export default function FarmTab() {
   if (!activeFarm) return <Screen><NeedFarm /></Screen>;
   return (
     <Screen>
+      <FirstTimeGuideCard page="farm" />
       <Card>
         <Text style={{ fontSize: 18, fontWeight: '800', color: colors.text }}>{activeFarm.name}</Text>
         <Muted>{activeFarm.location}{activeFarm.totalArea ? ` · ${activeFarm.totalArea} ${activeFarm.areaUnit}` : ''}</Muted>
