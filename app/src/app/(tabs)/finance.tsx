@@ -3,7 +3,7 @@ import { Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Badge, Card, Chips, Empty, H, Muted, Row, Screen, Stat, useLoad } from '@/ui';
 import { useApp } from '@/state/AppContext';
-import { FirstTimeGuideCard } from '@/components/PageGuide';
+import { FirstTimeGuideCard, TourTarget } from '@/components/PageGuide';
 import { NeedFarm } from '@/lib/ui-helpers';
 import { RANGE_LABELS, fmtDate, inr, qty, rangeFor, type RangeKey } from '@/lib/format';
 import { colors } from '@/lib/theme';
@@ -35,29 +35,35 @@ export default function FinanceTab() {
   return (
     <Screen>
       <FirstTimeGuideCard page="finance" />
-      <Chips<RangeKey> options={(Object.keys(RANGE_LABELS) as RangeKey[]).map((k) => ({ value: k, label: RANGE_LABELS[k] }))} value={range} onChange={setRange} />
-      <Chips value={crop} onChange={setCrop} options={[{ value: 'ALL', label: 'All crops' }, { value: 'UNTAGGED', label: 'Untagged' }, ...(data?.crops ?? []).map((c) => ({ value: c.id, label: c.name }))]} />
+      <TourTarget id="fin-filters">
+        <Chips<RangeKey> options={(Object.keys(RANGE_LABELS) as RangeKey[]).map((k) => ({ value: k, label: RANGE_LABELS[k] }))} value={range} onChange={setRange} />
+        <Chips value={crop} onChange={setCrop} options={[{ value: 'ALL', label: 'All crops' }, { value: 'UNTAGGED', label: 'Untagged' }, ...(data?.crops ?? []).map((c) => ({ value: c.id, label: c.name }))]} />
+      </TourTarget>
 
-      <Row style={{ gap: 8, marginBottom: 8 }}>
-        <Stat label="Income" value={inr(s?.totalIncome)} color={colors.income} />
-        <Stat label="Expense" value={inr(s?.totalExpense)} color={colors.expense} />
-        <Stat label="Net" value={inr(s?.netProfit)} color={(s?.netProfit ?? 0) >= 0 ? colors.income : colors.expense} />
-      </Row>
-      <Row style={{ gap: 8, marginBottom: 12 }}>
-        <Stat label="Labor wages" value={inr(s?.laborExpense)} color={colors.expense} />
-        <Stat label={specific ? 'Materials used' : 'Inventory buys'} value={inr(s?.materialExpense)} color={colors.expense} />
-      </Row>
+      <TourTarget id="fin-kpis">
+        <Row style={{ gap: 8, marginBottom: 8 }}>
+          <Stat label="Income" value={inr(s?.totalIncome)} color={colors.income} />
+          <Stat label="Expense" value={inr(s?.totalExpense)} color={colors.expense} />
+          <Stat label="Net" value={inr(s?.netProfit)} color={(s?.netProfit ?? 0) >= 0 ? colors.income : colors.expense} />
+        </Row>
+        <Row style={{ gap: 8, marginBottom: 12 }}>
+          <Stat label="Labor wages" value={inr(s?.laborExpense)} color={colors.expense} />
+          <Stat label={specific ? 'Materials used' : 'Inventory buys'} value={inr(s?.materialExpense)} color={colors.expense} />
+        </Row>
+      </TourTarget>
       {specific ? <Muted style={{ marginBottom: 8 }}>For a single crop, expense = materials used (at avg cost) + worker wages tagged to that crop.</Muted> : null}
 
-      <Chips<'tx' | 'pnl' | 'activities'>
-        value={view}
-        onChange={setView}
-        options={[
-          { value: 'tx', label: 'Transactions' },
-          { value: 'pnl', label: 'Crop P&L' },
-          { value: 'activities', label: 'Labor Activities' },
-        ]}
-      />
+      <TourTarget id="fin-views">
+        <Chips<'tx' | 'pnl' | 'activities'>
+          value={view}
+          onChange={setView}
+          options={[
+            { value: 'tx', label: 'Transactions' },
+            { value: 'pnl', label: 'Crop P&L' },
+            { value: 'activities', label: 'Labor Activities' },
+          ]}
+        />
+      </TourTarget>
 
       {view === 'tx' ? (
         !data || data.txs.length === 0 ? <Card><Empty title="No transactions" hint="Record crop sales, inventory purchases, or worker attendance to see entries here." /></Card> : (

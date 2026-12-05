@@ -4,7 +4,7 @@ import { Pressable, Text } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { colors } from '@/lib/theme';
 import { useApp } from '@/state/AppContext';
-import { GuideHeaderButton } from '@/components/PageGuide';
+import { GuideHeaderButton, TourTarget } from '@/components/PageGuide';
 import type { GuideId } from '@/lib/guides';
 
 type Icon = React.ComponentProps<typeof MaterialCommunityIcons>['name'];
@@ -27,9 +27,11 @@ export default function TabsLayout() {
         headerStyle: { backgroundColor: colors.primary }, headerTintColor: '#fff', headerTitleStyle: { fontWeight: '700' },
         tabBarActiveTintColor: colors.primary,
         headerRight: () => (
-          <Pressable onPress={() => router.push('/farms')} style={{ marginRight: 14 }}>
-            <Text style={{ color: '#fff', fontWeight: '600' }} numberOfLines={1}>🌾 {activeFarm?.name ?? 'Add farm'} ▾</Text>
-          </Pressable>
+          <TourTarget id="header-farm-switcher">
+            <Pressable onPress={() => router.push('/farms')} style={{ marginRight: 14, paddingVertical: 4, paddingHorizontal: 6 }}>
+              <Text style={{ color: '#fff', fontWeight: '600' }} numberOfLines={1}>🌾 {activeFarm?.name ?? 'Add farm'} ▾</Text>
+            </Pressable>
+          </TourTarget>
         ),
       }}
     >

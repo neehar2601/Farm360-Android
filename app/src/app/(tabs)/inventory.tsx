@@ -3,7 +3,7 @@ import { Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Badge, Button, Card, Chips, Empty, Field, H, Muted, Row, Screen, Sheet, Stat, useLoad } from '@/ui';
 import { useApp } from '@/state/AppContext';
-import { FirstTimeGuideCard } from '@/components/PageGuide';
+import { FirstTimeGuideCard, TourTarget } from '@/components/PageGuide';
 import { NeedFarm } from '@/lib/ui-helpers';
 import { ItemForm } from '@/components/ItemForm';
 import { inr, qty } from '@/lib/format';
@@ -31,31 +31,38 @@ export default function InventoryTab() {
   return (
     <Screen>
       <FirstTimeGuideCard page="inventory" />
-      <Row style={{ gap: 8, marginBottom: 12 }}>
-        <Stat label="Items" value={String(data?.items.length ?? 0)} />
-        <Stat label="Out of stock" value={String((data?.items ?? []).filter((i) => i.currentQuantity === 0).length)} color={colors.warn} />
-        <Stat label="Stock value" value={inr(total)} />
-      </Row>
-      <Field label="Search" value={search} onChangeText={setSearch} placeholder="Search items" />
-      <Chips value={cat} onChange={setCat} options={[{ value: 'ALL', label: 'All' }, ...usedCats.map((c) => ({ value: c.id, label: c.name }))]} />
-      <H right={<Button small title="+ Add item" onPress={() => setAdding(true)} />}>Items</H>
+      <TourTarget id="inv-stats">
+        <Row style={{ gap: 8, marginBottom: 12 }}>
+          <Stat label="Items" value={String(data?.items.length ?? 0)} />
+          <Stat label="Out of stock" value={String((data?.items ?? []).filter((i) => i.currentQuantity === 0).length)} color={colors.warn} />
+          <Stat label="Stock value" value={inr(total)} />
+        </Row>
+      </TourTarget>
+      <TourTarget id="inv-search">
+        <Field label="Search" value={search} onChangeText={setSearch} placeholder="Search items" />
+        <Chips value={cat} onChange={setCat} options={[{ value: 'ALL', label: 'All' }, ...usedCats.map((c) => ({ value: c.id, label: c.name }))]} />
+      </TourTarget>
+      <H right={<TourTarget id="inv-add-btn"><Button small title="+ Add item" onPress={() => setAdding(true)} /></TourTarget>}>Items</H>
 
       {items.length === 0 ? (
         <Card><Empty title="No items" hint="Add seeds, fertiliser, tools… then record purchases and usage." /></Card>
-      ) : items.map((i) => (
-        <Card key={i.id} onPress={() => router.push({ pathname: '/inventory/[id]', params: { id: i.id } })}>
-          <Row>
-            <View style={{ flex: 1 }}>
-              <Text style={{ fontWeight: '700', fontSize: 16, color: colors.text }}>{i.name}</Text>
-              <Muted>{i.categoryName}{i.avgUnitCost ? ` · avg ${inr(i.avgUnitCost)}/${i.unit}` : ''}</Muted>
-            </View>
-            <View style={{ alignItems: 'flex-end', gap: 4 }}>
-              <Text style={{ fontWeight: '800', fontSize: 16, color: i.currentQuantity === 0 ? colors.warn : colors.text }}>{qty(i.currentQuantity)} {i.unit}</Text>
-              {i.currentQuantity === 0 ? <Badge text="Out of stock" tone="warn" /> : <Muted>{inr(i.stockValue)}</Muted>}
-            </View>
-          </Row>
-        </Card>
-      ))}
+      ) : items.map((i, idx) => {
+        const card = (
+          <Card key={i.id} onPress={() => router.push({ pathname: '/inventory/[id]', params: { id: i.id } })}>
+            <Row>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontWeight: '700', fontSize: 16, color: colors.text }}>{i.name}</Text>
+                <Muted>{i.categoryName}{i.avgUnitCost ? ` · avg ${inr(i.avgUnitCost)}/${i.unit}` : ''}</Muted>
+              </View>
+              <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                <Text style={{ fontWeight: '800', fontSize: 16, color: i.currentQuantity === 0 ? colors.warn : colors.text }}>{qty(i.currentQuantity)} {i.unit}</Text>
+                {i.currentQuantity === 0 ? <Badge text="Out of stock" tone="warn" /> : <Muted>{inr(i.stockValue)}</Muted>}
+              </View>
+            </Row>
+          </Card>
+        );
+        return idx === 0 ? <TourTarget key={i.id} id="inv-first-card">{card}</TourTarget> : card;
+      })}
 
       <Sheet visible={adding} title="Add inventory item" onClose={() => setAdding(false)}>
         {data ? <ItemForm categories={data.categories} submitLabel="Save item" onAddCategory={async (n) => { const c = await repos.inventory.createCategory(activeFarm.id, n); await reload(); return c.id; }}

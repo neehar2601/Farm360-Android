@@ -3,7 +3,7 @@ import { Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { BarChart, Card, Chips, Empty, H, Muted, Row, Screen, Stat, useLoad } from '@/ui';
 import { useApp } from '@/state/AppContext';
-import { FirstTimeGuideCard } from '@/components/PageGuide';
+import { FirstTimeGuideCard, TourTarget } from '@/components/PageGuide';
 import { NeedFarm } from '@/lib/ui-helpers';
 import { RANGE_LABELS, fmtDate, inr, qty, rangeFor, type RangeKey } from '@/lib/format';
 import { colors } from '@/lib/theme';
@@ -26,30 +26,38 @@ export default function Dashboard() {
   return (
     <Screen>
       <FirstTimeGuideCard page="dashboard" />
-      <Chips<RangeKey> options={(Object.keys(RANGE_LABELS) as RangeKey[]).map((k) => ({ value: k, label: RANGE_LABELS[k] }))} value={range} onChange={setRange} />
+      <TourTarget id="dash-range">
+        <Chips<RangeKey> options={(Object.keys(RANGE_LABELS) as RangeKey[]).map((k) => ({ value: k, label: RANGE_LABELS[k] }))} value={range} onChange={setRange} />
+      </TourTarget>
 
-      <Row style={{ gap: 8, marginBottom: 12 }}>
-        <Stat label="Income" value={inr(d.kpi.totalIncome)} color={colors.income} />
-        <Stat label="Expense" value={inr(d.kpi.totalExpense)} color={colors.expense} />
-      </Row>
-      <Row style={{ gap: 8, marginBottom: 12 }}>
-        <Stat label={net >= 0 ? 'Net profit' : 'Net loss'} value={inr(net)} color={net >= 0 ? colors.income : colors.expense} />
-        <Stat label="Stock value" value={inr(d.inventoryValue)} />
-      </Row>
-      <Card onPress={() => router.push('/workers')}>
-        <Row>
-          <View>
-            <Text style={{ fontWeight: '700', color: colors.text }}>Workers today</Text>
-            <Muted>{d.workers.workingToday} working of {d.workers.totalActive} active · labor {inr(d.kpi.laborExpense)}</Muted>
-          </View>
-          <Text style={{ color: colors.primary, fontWeight: '700' }}>Open ›</Text>
+      <TourTarget id="dash-kpis">
+        <Row style={{ gap: 8, marginBottom: 12 }}>
+          <Stat label="Income" value={inr(d.kpi.totalIncome)} color={colors.income} />
+          <Stat label="Expense" value={inr(d.kpi.totalExpense)} color={colors.expense} />
         </Row>
-      </Card>
+        <Row style={{ gap: 8, marginBottom: 12 }}>
+          <Stat label={net >= 0 ? 'Net profit' : 'Net loss'} value={inr(net)} color={net >= 0 ? colors.income : colors.expense} />
+          <Stat label="Stock value" value={inr(d.inventoryValue)} />
+        </Row>
+      </TourTarget>
+      <TourTarget id="dash-workers">
+        <Card onPress={() => router.push('/workers')}>
+          <Row>
+            <View>
+              <Text style={{ fontWeight: '700', color: colors.text }}>Workers today</Text>
+              <Muted>{d.workers.workingToday} working of {d.workers.totalActive} active · labor {inr(d.kpi.laborExpense)}</Muted>
+            </View>
+            <Text style={{ color: colors.primary, fontWeight: '700' }}>Open ›</Text>
+          </Row>
+        </Card>
+      </TourTarget>
 
-      <Card>
-        <H right={<Muted>🟩 income  🟥 expense</Muted>}>Last 6 months</H>
-        <BarChart data={d.monthlyTrend.map((m) => ({ label: m.label, a: m.income, b: m.expense }))} />
-      </Card>
+      <TourTarget id="dash-charts">
+        <Card>
+          <H right={<Muted>🟩 income  🟥 expense</Muted>}>Last 6 months</H>
+          <BarChart data={d.monthlyTrend.map((m) => ({ label: m.label, a: m.income, b: m.expense }))} />
+        </Card>
+      </TourTarget>
 
       <Card>
         <H>Harvest ({d.activeCrops[0]?.unit ?? 'kg'}) per month</H>

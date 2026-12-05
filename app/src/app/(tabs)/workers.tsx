@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { ACTIVITIES, type AttendanceStatus, type WorkerOverview } from '@data';
 import { Badge, Button, Card, Chips, Empty, H, Muted, Row, Screen, Sheet, Stat, useLoad } from '@/ui';
 import { useApp } from '@/state/AppContext';
-import { FirstTimeGuideCard } from '@/components/PageGuide';
+import { FirstTimeGuideCard, TourTarget } from '@/components/PageGuide';
 import { WorkerForm } from '@/components/WorkerForm';
 import { NeedFarm, fail } from '@/lib/ui-helpers';
 import { fmtDate, inr, today } from '@/lib/format';
@@ -78,35 +78,39 @@ export default function WorkersTab() {
   return (
     <Screen>
       <FirstTimeGuideCard page="workers" />
-      <Row style={{ gap: 8, marginBottom: 10 }}>
-        <Stat label="Active" value={String(workers.length)} />
-        <Stat label="Working today" value={String(workingToday)} color={colors.primary} />
-      </Row>
-      <Row style={{ gap: 8, marginBottom: 12 }}>
-        <Stat label="Unpaid wages" value={inr(totalUnpaid)} color={totalUnpaid > 0 ? colors.expense : colors.text} />
-        <Stat label="Advances owed" value={inr(totalLoan)} color={totalLoan > 0 ? colors.warn : colors.text} />
-      </Row>
+      <TourTarget id="workers-stats">
+        <Row style={{ gap: 8, marginBottom: 10 }}>
+          <Stat label="Active" value={String(workers.length)} />
+          <Stat label="Working today" value={String(workingToday)} color={colors.primary} />
+        </Row>
+        <Row style={{ gap: 8, marginBottom: 12 }}>
+          <Stat label="Unpaid wages" value={inr(totalUnpaid)} color={totalUnpaid > 0 ? colors.expense : colors.text} />
+          <Stat label="Advances owed" value={inr(totalLoan)} color={totalLoan > 0 ? colors.warn : colors.text} />
+        </Row>
+      </TourTarget>
 
-      <Chips<TabView>
-        value={view}
-        onChange={setView}
-        options={[
-          { value: 'overview', label: 'Today & Overview' },
-          { value: 'calendar', label: 'Monthly Grid' },
-          { value: 'ledger', label: 'Payroll Ledger' },
-          { value: 'archived', label: `Archived (${data?.archived.length ?? 0})` },
-        ]}
-      />
+      <TourTarget id="workers-tabs">
+        <Chips<TabView>
+          value={view}
+          onChange={setView}
+          options={[
+            { value: 'overview', label: 'Today & Overview' },
+            { value: 'calendar', label: 'Monthly Grid' },
+            { value: 'ledger', label: 'Payroll Ledger' },
+            { value: 'archived', label: `Archived (${data?.archived.length ?? 0})` },
+          ]}
+        />
+      </TourTarget>
 
       {view === 'overview' ? (
         <>
-          <H right={<Button small title="+ Add worker" onPress={() => setAdding(true)} />}>Active workers</H>
+          <H right={<TourTarget id="workers-add-btn"><Button small title="+ Add worker" onPress={() => setAdding(true)} /></TourTarget>}>Active workers</H>
           {workers.length === 0 ? (
             <Card><Empty title="No workers yet" hint="Add workers to mark daily attendance, track wage history, and settle payouts." /></Card>
-          ) : workers.map((w) => {
+          ) : workers.map((w, idx) => {
             const lockDate = w.settledThrough || w.lastPayoutDate;
             const todayLocked = Boolean(lockDate && todayIso <= lockDate);
-            return (
+            const card = (
               <Card key={w.id} onPress={() => router.push({ pathname: '/worker/[id]', params: { id: w.id } })}>
                 <Row>
                   <View style={{ flex: 1 }}>
@@ -159,6 +163,7 @@ export default function WorkersTab() {
                 </Row>
               </Card>
             );
+            return idx === 0 ? <TourTarget key={w.id} id="workers-first-card">{card}</TourTarget> : card;
           })}
         </>
       ) : null}
